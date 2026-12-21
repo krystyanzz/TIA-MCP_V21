@@ -1,0 +1,51 @@
+﻿{
+    S7_EditorMode := "SCL";
+    S7_Optimized := "TRUE";
+    S7_Version := "0.1"
+}
+FUNCTION "ScaleTank18" : Void
+    VAR_INPUT
+        RawInput : Real;
+        UseCustomRange : Bool;
+        CustomRawLow : Real;
+        CustomRawHigh : Real;
+        CustomEngLow : Real;
+        CustomEngHigh : Real;
+    END_VAR
+    VAR_OUTPUT
+        ScaledValue : Real;
+        BadRange : Bool;
+        OutsideRange : Bool;
+    END_VAR
+    VAR_TEMP
+        RawLow : Real;
+        RawHigh : Real;
+        EngLow : Real;
+        EngHigh : Real;
+        Fraction : Real;
+    END_VAR
+
+    { S7_Language := "SCL" }
+    NETWORK
+           IF #UseCustomRange THEN
+               #RawLow := #CustomRawLow;
+               #RawHigh := #CustomRawHigh;
+               #EngLow := #CustomEngLow;
+               #EngHigh := #CustomEngHigh;
+           ELSE
+               #RawLow := REAL#0;
+               #RawHigh := REAL#27648;
+               #EngLow := REAL#0;
+               #EngHigh := REAL#100;
+           END_IF;
+           #BadRange := (#RawHigh <= #RawLow) OR (#EngHigh = #EngLow);
+           #OutsideRange := (#RawInput < #RawLow) OR (#RawInput > #RawHigh);
+           IF #BadRange THEN
+               #ScaledValue := 0.0;
+           ELSE
+               #Fraction := (#RawInput - #RawLow) / (#RawHigh - #RawLow);
+               #Fraction := LIMIT(MN := 0.0, IN := #Fraction, MX := 1.0);
+               #ScaledValue := #EngLow + (#Fraction * (#EngHigh - #EngLow));
+           END_IF;
+    END_NETWORK
+END_FUNCTION

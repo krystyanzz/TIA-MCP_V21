@@ -1,0 +1,23 @@
+﻿{
+    S7_EditorMode := "SCL";
+    S7_Optimized := "TRUE";
+    S7_Version := "0.1"
+}
+FUNCTION "Matrix18" : Void
+    VAR_INPUT
+        LevelHigh : Bool;
+        PumpFault : Bool;
+    END_VAR
+    VAR_OUTPUT
+        StopFill : Bool;
+        Indication : Bool;
+    END_VAR
+
+    { S7_Language := "SCL" }
+    NETWORK
+           // Matriz 2, 3
+           #StopFill := #LevelHigh OR #PumpFault;
+           // Matriz 4
+           #Indication := #PumpFault;
+    END_NETWORK
+END_FUNCTION

@@ -1,0 +1,63 @@
+﻿{
+    S7_EditorMode := "SCL";
+    S7_Optimized := "TRUE";
+    S7_Version := "0.1"
+}
+FUNCTION_BLOCK "Pump18"
+    VAR_INPUT
+        StartRequest : Bool;
+        StopRequest : Bool;
+        Permitted : Bool;
+        RunFeedback : Bool;
+        ResetRequest : Bool;
+        CycleMs : DInt;
+    END_VAR
+    VAR_OUTPUT
+        RunDemand : Bool;
+        TripActive : Bool;
+    END_VAR
+    VAR
+        DemandMemory : Bool;
+        TripMemory : Bool;
+        StartArmed : Bool;
+        ElapsedMs : DInt;
+    END_VAR
+
+    { S7_Language := "SCL" }
+    NETWORK
+           IF #StopRequest OR NOT #Permitted OR #ResetRequest OR (#CycleMs <= 0) THEN
+               #DemandMemory := FALSE;
+               #StartArmed := FALSE;
+               #ElapsedMs := 0;
+               IF #ResetRequest AND NOT #StartRequest AND NOT #RunFeedback THEN
+                   #TripMemory := FALSE;
+               END_IF;
+           ELSIF #TripMemory THEN
+               #DemandMemory := FALSE;
+               #StartArmed := FALSE;
+           ELSE
+               IF NOT #StartRequest THEN
+                   #StartArmed := TRUE;
+               ELSIF #StartArmed AND NOT #RunFeedback THEN
+                   #DemandMemory := TRUE;
+                   #StartArmed := FALSE;
+               ELSE
+                   #StartArmed := FALSE;
+               END_IF;
+               IF #DemandMemory AND NOT #RunFeedback THEN
+                   IF #CycleMs >= (3000 - #ElapsedMs) THEN
+                       #TripMemory := TRUE;
+                       #DemandMemory := FALSE;
+                       #StartArmed := FALSE;
+                       #ElapsedMs := 0;
+                   ELSE
+                       #ElapsedMs := #ElapsedMs + #CycleMs;
+                   END_IF;
+               ELSE
+                   #ElapsedMs := 0;
+               END_IF;
+           END_IF;
+           #RunDemand := #DemandMemory;
+           #TripActive := #TripMemory;
+    END_NETWORK
+END_FUNCTION_BLOCK

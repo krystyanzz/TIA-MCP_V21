@@ -1,0 +1,47 @@
+<Project>
+  <PropertyGroup>
+    <TiaPortalMajorVersion>21</TiaPortalMajorVersion>
+    <TiaPortalRegistryVersion>21.0</TiaPortalRegistryVersion>
+    <TiaPortalApiVersion>21.0.0.0</TiaPortalApiVersion>
+    <TiaPortalApiFramework>net48</TiaPortalApiFramework>
+    <SiemensEngineeringDirectory Condition="'$(SiemensEngineeringDirectory)' == '' AND '$(TiaPortalLocation)' != ''">$(TiaPortalLocation)\PublicAPI\V$(TiaPortalMajorVersion)\$(TiaPortalApiFramework)</SiemensEngineeringDirectory>
+    <SiemensEngineeringBasePath Condition="'$(SiemensEngineeringDirectory)' == ''">$([MSBuild]::GetRegistryValueFromView(`HKEY_LOCAL_MACHINE\SOFTWARE\Siemens\Automation\Openness\$(TiaPortalRegistryVersion)\PublicAPI\$(TiaPortalApiVersion)\$(TiaPortalApiFramework)`, `Siemens.Engineering.Base`, `C:\Program Files\Siemens\Automation\Portal V$(TiaPortalMajorVersion)\PublicAPI\V$(TiaPortalMajorVersion)\$(TiaPortalApiFramework)\Siemens.Engineering.Base.dll`, RegistryView.Registry64, RegistryView.Registry32))</SiemensEngineeringBasePath>
+    <SiemensEngineeringDirectory Condition="'$(SiemensEngineeringDirectory)' == ''">$([System.IO.Path]::GetDirectoryName('$(SiemensEngineeringBasePath)'))</SiemensEngineeringDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Siemens.Engineering.Base">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.Base.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Siemens.Engineering.Step7">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.Step7.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Siemens.Engineering.Safety">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.Safety.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Siemens.Engineering.WinCC">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCC.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Siemens.Engineering.WinCC.Extension">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCC.Extension.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Siemens.Engineering.WinCCUnified">
+      <HintPath>$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCCUnified.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="ValidateTiaPortalV21References" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.Base.dll')" Text="TIA Portal Openness V21 net48 assemblies were not found in '$(SiemensEngineeringDirectory)'. Set TiaPortalLocation to the TIA Portal V21 installation directory." />
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.Step7.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.Step7.dll was not found in '$(SiemensEngineeringDirectory)'." />
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.Safety.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.Safety.dll was not found in '$(SiemensEngineeringDirectory)'." />
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCC.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.WinCC.dll was not found in '$(SiemensEngineeringDirectory)'." />
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCC.Extension.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.WinCC.Extension.dll was not found in '$(SiemensEngineeringDirectory)'." />
+    <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCCUnified.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.WinCCUnified.dll was not found in '$(SiemensEngineeringDirectory)'." />
+  </Target>
+</Project>
