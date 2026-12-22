@@ -78,10 +78,38 @@ namespace TiaMcpServer.Siemens
                 : (text, "");
         }
 
+        // Block, type and group names come from the project and may hold "\", "/" or "..". They are
+        // percent encoded, so two different names never share a file.
         public static string SafeFileName(string name)
         {
             var invalid = Path.GetInvalidFileNameChars();
-            return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).TrimEnd('.', ' ');
+            var safe = string.Concat(name.Select(c => invalid.Contains(c) ? Encode(c) : c.ToString()));
+            // Windows drops trailing dots and spaces, which also turns "." and ".." into folders.
+            var kept = safe.TrimEnd('.', ' ');
+            safe = kept + string.Concat(safe.Substring(kept.Length).Select(Encode));
+            return safe.Length == 0 ? "_" : safe;
+        }
+
+        private static string Encode(char c) => "%" + ((int)c).ToString("X2");
+
+        // The folder for a group path such as "Program blocks/Motors", always inside root.
+        public static string ExportDirectory(string root, string groupPath)
+        {
+            var full = Path.GetFullPath(root);
+            var parts = groupPath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Select(SafeFileName);
+            return parts.Aggregate(full, Path.Combine);
+        }
+
+        public static string ExportPath(string root, string groupPath, string name, string extension) =>
+            Path.Combine(ExportDirectory(root, groupPath), SafeFileName(name) + extension);
+
+        // Text written from project content must not land in a script or another kind of file.
+        public static string RequireExtension(string path, string extension)
+        {
+            var full = Path.GetFullPath(path);
+            if (full.IndexOf(':', 2) >= 0 || !string.Equals(Path.GetExtension(full), extension, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"The file must have the {extension} extension: {path}");
+            return full;
         }
 
         // Files a previous export wrote that no longer correspond to an object of the PLC.

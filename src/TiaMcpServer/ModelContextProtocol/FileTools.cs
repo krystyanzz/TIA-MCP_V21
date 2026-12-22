@@ -9,7 +9,7 @@ namespace TiaMcpServer.ModelContextProtocol
         [McpServerTool(Name = "ExportPlcTagsToFile", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Write all PLC tags to a CSV file (Table;Name;DataType;Address;Comment), ready to edit in Excel and load again.")]
         public static object ExportPlcTagsToFile(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath,
-            [Description("Absolute .csv path; replaced if it exists")] string outputPath) =>
+            [Description("Absolute path ending in .csv; replaced if it exists")] string outputPath) =>
             PlcProjectTools.Execute(nameof(ExportPlcTagsToFile), () => McpServer.Portal.ExportPlcTags(softwarePath, outputPath));
 
         [McpServerTool(Name = "ImportPlcTagsFromFile", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Create or update PLC tags from a CSV file (Table;Name;DataType;Address;Comment or the Portuguese names). Empty cells keep the current value. All or nothing. Tags missing from the file are not deleted. No save.")]

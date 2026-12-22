@@ -27,7 +27,10 @@ namespace TiaMcpServer.Siemens
         public static T ReplaceInDirectory<T>(string directory, Func<DirectoryInfo, T> export)
         {
             Directory.CreateDirectory(directory);
-            var temporary = Directory.CreateDirectory(Path.Combine(directory, Path.GetRandomFileName()));
+            // Not Directory.CreateDirectory: on .NET Framework its result prints as the bare folder name,
+            // and TIA Portal refuses it as a relative path.
+            var temporary = new DirectoryInfo(Path.Combine(Path.GetFullPath(directory), Path.GetRandomFileName()));
+            temporary.Create();
             try
             {
                 var result = export(temporary);

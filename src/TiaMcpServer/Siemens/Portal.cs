@@ -1670,11 +1670,11 @@ namespace TiaMcpServer.Siemens
                         groupPath = GetPlcBlockGroupPath(parentGroup);
                     }
 
-                    exportPath = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{block.Name}.xml");
+                    exportPath = PlcFiles.ExportPath(exportPath, groupPath, block.Name, ".xml");
                 }
                 else
                 {
-                    exportPath = Path.Combine(exportPath, $"{block.Name}.xml");
+                    exportPath = PlcFiles.ExportPath(exportPath, "", block.Name, ".xml");
                 }
 
                 // TIA Portal never exports inconsistent blocks
@@ -1733,11 +1733,11 @@ namespace TiaMcpServer.Siemens
                         groupPath = GetPlcTypeGroupPath(parentGroup);
                     }
 
-                    exportPath = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{type.Name}.xml");
+                    exportPath = PlcFiles.ExportPath(exportPath, groupPath, type.Name, ".xml");
                 }
                 else
                 {
-                    exportPath = Path.Combine(exportPath, $"{type.Name}.xml");
+                    exportPath = PlcFiles.ExportPath(exportPath, "", type.Name, ".xml");
                 }
 
                 SafeExport.Replace(exportPath, file => type.Export(file, ExportOptions.None));
@@ -1837,7 +1837,7 @@ namespace TiaMcpServer.Siemens
                     }
 
                     var groupPath = preservePath && block.Parent is PlcBlockGroup parent ? GetPlcBlockGroupPath(parent) : "";
-                    var path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{name}.xml");
+                    var path = PlcFiles.ExportPath(exportPath, groupPath, name, ".xml");
                     SafeExport.Replace(path, file => block.Export(file, ExportOptions.None));
                     result.Add(block);
                 }
@@ -1874,7 +1874,7 @@ namespace TiaMcpServer.Siemens
                     }
 
                     var groupPath = preservePath && type.Parent is PlcTypeGroup parent ? GetPlcTypeGroupPath(parent) : "";
-                    var path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{name}.xml");
+                    var path = PlcFiles.ExportPath(exportPath, groupPath, name, ".xml");
                     SafeExport.Replace(path, file => type.Export(file, ExportOptions.None));
                     result.Add(type);
                 }
@@ -1929,7 +1929,7 @@ namespace TiaMcpServer.Siemens
 
                         if (preservePath && !string.IsNullOrEmpty(groupPath))
                         {
-                            exportPath = Path.Combine(exportPath, groupPath);
+                            exportPath = PlcFiles.ExportDirectory(exportPath, groupPath);
 
                             if (!Directory.Exists(exportPath))
                             {
@@ -1941,7 +1941,7 @@ namespace TiaMcpServer.Siemens
                         {
                             var block = group?.Blocks.Find(blockName);
                             var result = block == null ? null
-                                : SafeExport.ReplaceInDirectory(exportPath, directory => block.ExportAsDocuments(directory, blockName));
+                                : SafeExport.ReplaceInDirectory(exportPath, directory => block.ExportAsDocuments(directory, PlcFiles.SafeFileName(blockName)));
 
                             if (result != null && result.State == DocumentResultState.Success)
                             {
@@ -2018,7 +2018,7 @@ namespace TiaMcpServer.Siemens
                     var groupPath = GetPlcBlockGroupPath(parentGroup);
                     if (!string.IsNullOrWhiteSpace(groupPath))
                     {
-                        targetDir = Path.Combine(exportPath, groupPath.Replace('/', '\\'));
+                        targetDir = PlcFiles.ExportDirectory(exportPath, groupPath);
                     }
                 }
 
@@ -2041,7 +2041,7 @@ namespace TiaMcpServer.Siemens
                     DocumentExportResult? result = null;
                     try
                     {
-                        result = SafeExport.ReplaceInDirectory(targetDir, directory => block.ExportAsDocuments(directory, block.Name));
+                        result = SafeExport.ReplaceInDirectory(targetDir, directory => block.ExportAsDocuments(directory, PlcFiles.SafeFileName(block.Name)));
                     }
                     catch (EngineeringNotSupportedException ex)
                     {
