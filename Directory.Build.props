@@ -45,4 +45,3 @@
     <Error Condition="!Exists('$(SiemensEngineeringDirectory)\Siemens.Engineering.WinCCUnified.dll')" Text="Required TIA Portal V21 module Siemens.Engineering.WinCCUnified.dll was not found in '$(SiemensEngineeringDirectory)'." />
   </Target>
 </Project>
-
