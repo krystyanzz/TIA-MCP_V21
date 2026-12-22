@@ -50,7 +50,7 @@ namespace TiaMcpServer.Siemens
             var language = _project!.LanguageSettings.EditingLanguage;
             var rows = AllTagTables(plc.TagTableGroup.TagTables, plc.TagTableGroup.Groups)
                 .SelectMany(table => TagRows(table, language)).ToList();
-            var full = Path.GetFullPath(outputPath);
+            var full = PlcFiles.RequireExtension(outputPath, ".csv");
             SafeExport.Replace(full, file => File.WriteAllText(file.FullName, PlcFiles.FormatTags(rows), new UTF8Encoding(true)));
             return new { file = full, tags = rows.Count, tables = rows.Select(r => r.Table).Distinct().Count() };
         }
