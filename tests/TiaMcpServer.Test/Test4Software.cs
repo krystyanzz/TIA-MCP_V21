@@ -23,7 +23,7 @@ namespace TiaMcpServer.Test
 
             var loggerFactory = LoggerFactory.Create(builder =>
             {
-                builder.AddConsole(); // or AddDebug(), AddTraceSource(), etc.
+                builder.AddConsole();
                 builder.SetMinimumLevel(LogLevel.Debug);
             });
 
@@ -36,7 +36,6 @@ namespace TiaMcpServer.Test
         [TestCleanup]
         public void ClassCleanup()
         {
-            // ...
         }
 
         #region plc software
@@ -50,7 +49,6 @@ namespace TiaMcpServer.Test
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath5, "")]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath6, "")]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath7, "")]
-        //[DataRow(Settings.Project2ProjectPath, Settings.Project2PlcSoftwarePath, "")]
         [DataRow(Settings.Session1ProjectPath, Settings.Session1PlcSoftwarePath, "Safety1st")]
         public void Test_400_CompilePlcSoftware(string projectPath, string softwarePath, string password)
         {
@@ -62,7 +60,6 @@ namespace TiaMcpServer.Test
             var state = "";
             bool success = Common.OpenProject(_portal, projectPath);
 
-            // Pass an empty string instead of null to satisfy the non-nullable reference type requirement.  
             var result = _portal.CompileSoftware(softwarePath, password);
             if (result != null)
             {
@@ -159,7 +156,6 @@ namespace TiaMcpServer.Test
 
             var result = _portal.GetBlocks(softwarePath, regexName);
 
-            // write list to console
             Console.WriteLine("Blocks:");
             foreach (var block in result)
             {
@@ -194,7 +190,6 @@ namespace TiaMcpServer.Test
 
             var result = _portal.GetTypes(softwarePath, regexName);
 
-            // write list to console
             Console.WriteLine("Types:");
             foreach (var type in result)
             {
@@ -266,7 +261,6 @@ namespace TiaMcpServer.Test
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "Common/CarrierRegister/ML_SubstratState", true)]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "Common/CarrierRegister/ML_CarrierRegisterShort", true)]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "Common/CarrierRegister/ML_CarrierRegisterShort", false)]
-        //[DataRow(Settings.Session1ProjectPath, Settings.Session1PlcSoftwarePath, Settings.Session1ExportPath, "Common/CarrierRegister/ML_SubstratState")]
         public void Test_416_ExportType(string projectPath, string softwarePath, string exportPath, string typePath, bool preservePath)
         {
             if (_portal == null)
@@ -395,8 +389,7 @@ namespace TiaMcpServer.Test
         [TestMethod]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "0_OBs/Main_1", true)]
         [DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "0_OBs/Main_1", false)]
-        //[DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "1_Tests/DB_Block_1")] // no docs from DB
-        //[DataRow(Settings.Project1ProjectPath, Settings.Project1PlcSoftwarePath0, Settings.Project1ExportPath0, "1_Tests/FC_Block_1")] // no docs from OB/FB/FC with mixed ProgrammingLanguage
+        // Data blocks and blocks with mixed programming languages cannot be exported as documents.
         public void Test_421_ExportBlockAsDocuments(string projectPath, string softwarePath, string exportPath, string blockPath, bool preservePath)
         {
             if (_portal == null)

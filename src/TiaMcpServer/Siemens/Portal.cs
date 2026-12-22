@@ -73,13 +73,11 @@ namespace TiaMcpServer.Siemens
                     return false;
                 }
 
-                // Check if the project is a valid Project instance
                 if ((_session == null) && (_project is Project))
                 {
                     return true;
                 }
 
-                // If it's a MultiuserProject, we can also check its validity
                 if ((_session != null) && (_project is MultiuserProject))
                 {
                     return true;
@@ -164,14 +162,12 @@ namespace TiaMcpServer.Siemens
 
         public static bool IsLocalSessionFile(string sessionPath)
         {
-            // Check if the path ends with '.als\d+' using regex
             var regex = new Regex(@"\.als\d+$", RegexOptions.IgnoreCase);
             return regex.IsMatch(sessionPath);
         }
 
         public static bool IsLocalProjectFile(string projectPath)
         {
-            // Check if the path ends with '.ap\d+' using regex
             var regex = new Regex(@"\.ap\d+$", RegexOptions.IgnoreCase);
             return regex.IsMatch(projectPath);
         }
@@ -184,7 +180,7 @@ namespace TiaMcpServer.Siemens
             }
             catch (Exception)
             {
-                // Console.WriteLine($"Error closing the project: {ex.Message}");
+                // Disposal is best effort: the project may already be closed.
             }
 
             try
@@ -193,7 +189,7 @@ namespace TiaMcpServer.Siemens
             }
             catch (Exception)
             {
-                // Console.WriteLine($"Error closing the portal: {ex.Message}");
+                // Disposal is best effort: TIA Portal may already have exited.
             }
         }
 
@@ -243,13 +239,11 @@ namespace TiaMcpServer.Siemens
                     _logger?.LogInformation("Attaching to TIA Portal process {ProcessId}.", processToAttach.Id);
                     _portal = processToAttach.Attach();
 
-                    // check for existing local sessions
                     if (_portal.LocalSessions.Any())
                     {
                         _session = _portal.LocalSessions.First();
                         _project = _session.Project;
                     }
-                    // checks for existing projects
                     else if (_portal.Projects.Any())
                     {
                         _project = _portal.Projects.First();
@@ -258,7 +252,6 @@ namespace TiaMcpServer.Siemens
                     return true;
                 }
 
-                // start new TIA Portal
                 _portal = new TiaPortal(TiaPortalMode.WithUserInterface);
 
                 return true;
@@ -394,7 +387,7 @@ namespace TiaMcpServer.Siemens
             }
             catch (Exception)
             {
-                // Handle exception if needed, e.g., log it
+                // Reported to the caller through the return value.
             }
 
             return false;
@@ -676,11 +669,9 @@ namespace TiaMcpServer.Siemens
 
                 if (!string.IsNullOrEmpty(sessionName) && sessions.Any(s => s.Name.Equals(sessionName)))
                 {
-                    // Session is already open  
                     _session = _portal?.LocalSessions.FirstOrDefault(s => s.Project.Name == sessionName);
                     if (_session != null)
                     {
-                        // Correctly cast MultiuserProject to Project  
                         _project = _session.Project;
                         return _project != null;
                     }
@@ -690,7 +681,6 @@ namespace TiaMcpServer.Siemens
                     _session = _portal?.LocalSessions.Open(new FileInfo(localSessionPath));
                     if (_session != null)
                     {
-                        // Correctly cast MultiuserProject to Project  
                         _project = _session.Project;
                         return _project != null;
                     }
@@ -713,7 +703,6 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
-            // Save session
             _session?.Save();
 
             return true;
@@ -904,7 +893,6 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            // Retrieve the device by its path
             return GetDeviceByPath(devicePath);
         }
 
@@ -925,7 +913,6 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            // Retrieve the device by its path
             return GetDeviceItemByPath(deviceItemPath);
 
         }
@@ -1317,7 +1304,7 @@ namespace TiaMcpServer.Siemens
 
             if (IsProjectNull())
             {
-                return null; // "Error, no project";
+                return null;
             }
 
             var softwareContainer = GetSoftwareContainer(softwarePath);
@@ -1338,7 +1325,7 @@ namespace TiaMcpServer.Siemens
                         }
                         catch (Exception)
                         {
-                            return null; // "Error, login to safety offline program failed";
+                            return null;
                         }
                     }
                 }
@@ -1358,11 +1345,11 @@ namespace TiaMcpServer.Siemens
                 }
                 catch (Exception)
                 {
-                    return null; // "Error, compiling failed";
+                    return null;
                 }
             }
 
-            return null; // "Error";
+            return null;
         }
 
         public CompilerResult CompilePlcDevice(string softwarePath)
@@ -1689,7 +1676,6 @@ namespace TiaMcpServer.Siemens
             }
             catch (Exception ex)
             {
-                //If the exception is already a PortalException, use it; otherwise, wrap it in a new PortalException
                 var pex = ex as PortalException ?? new PortalException(PortalErrorCode.ExportFailed, "Export failed", null, ex);
 
                 pex.Data["softwarePath"] = softwarePath;
@@ -1911,7 +1897,7 @@ namespace TiaMcpServer.Siemens
                 {
                     if (plcSoftware != null)
                     {
-                        // Export code blocks as documents
+                        // SIMATIC SD format reference:
                         // https://docs.tia.siemens.cloud/r/en-us/v21/creating-and-managing-blocks/exporting-and-importing-blocks-in-simatic-sd-format-s7-1200-s7-1500/exporting-and-importing-blocks-in-simatic-sd-format-s7-1200-s7-1500
 
                         var groupPath = blockPath.Contains("/") ? blockPath.Substring(0, blockPath.LastIndexOf("/")) : string.Empty;
@@ -1919,9 +1905,7 @@ namespace TiaMcpServer.Siemens
 
                         var group = GetPlcBlockGroupByPath(softwarePath, groupPath);
 
-                        //group?.Blocks.ForEach(b => Console.WriteLine($"Block: {b.Name}, Type: {b.GetType().Name}"));
 
-                        // join exportPath and groupPath
                         if (!Directory.Exists(exportPath))
                         {
                             Directory.CreateDirectory(exportPath);
@@ -1950,7 +1934,7 @@ namespace TiaMcpServer.Siemens
                         }
                         catch (EngineeringNotSupportedException ex)
                         {
-                            // The export or import of blocks with mixed programming languages is not possible
+                            // Raised for blocks with mixed programming languages, which the SD format does not support.
                             throw new PortalException(PortalErrorCode.ExportFailed, $"EngineeringNotSupportedException at block '{blockName}'. {ex.Message}", null, ex);
                         }
                         catch (Exception ex)
@@ -1978,7 +1962,7 @@ namespace TiaMcpServer.Siemens
             return success;
         }
 
-        // TIA portal crashes when exporting blocks as documents, :-(
+        // TIA Portal has been observed to crash during bulk document exports.
         public BulkExport<PlcBlock>? ExportBlocksAsDocuments(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
         {
             _logger?.LogInformation("Exporting blocks as documents...");
@@ -2004,14 +1988,13 @@ namespace TiaMcpServer.Siemens
 
                 _logger?.LogDebug($"- Exporting block as document {i}/{list.Count} : {block.Name}");
 
-                // Skip inconsistent blocks (TIA generally won’t export them)
                 if (!block.IsConsistent)
                 {
                     exportList.Inconsistent.Add(block);
                     continue;
                 }
 
-                // Determine base directory (preserve group path if requested)
+                // Mirror the group hierarchy when preservePath is set.
                 string targetDir = exportPath;
                 if (preservePath && block.Parent is PlcBlockGroup parentGroup)
                 {
@@ -2087,8 +2070,6 @@ namespace TiaMcpServer.Siemens
             if (failures.Count > 0)
             {
                 _logger?.LogWarning($"ExportBlocksAsDocuments completed with {failures.Count} failures out of {list.Count}. First failure: {failures[0]}");
-                // Optional verbose list:
-                // _logger?.LogDebug("All failures: {Failures}", string.Join("; ", failures));
             }
             else
             {
@@ -2207,13 +2188,11 @@ namespace TiaMcpServer.Siemens
         {
             var prefix = new StringBuilder();
             
-            // Build prefix based on ancestor states
             for (int i = 0; i < ancestorStates.Count; i++)
             {
                 prefix.Append(ancestorStates[i] ? "    " : "│   ");
             }
             
-            // Add current level connector
             prefix.Append(isLast ? "└── " : "├── ");
             return prefix.ToString();
         }
@@ -2222,7 +2201,6 @@ namespace TiaMcpServer.Siemens
         {
             if (devices.Count == 0) return;
             
-            // Check if this is the last main section
             var hasOtherSections = (_project?.DeviceGroups != null && _project.DeviceGroups.Count > 0) ||
                                   (_project?.UngroupedDevicesGroup != null);
             var isLastMainSection = !hasOtherSections;
@@ -2358,7 +2336,7 @@ namespace TiaMcpServer.Siemens
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems)}PlcSoftware: {plcSoftware.Name} [PLC Program]");
             else if (software is HmiTarget hmiTarget)
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems)}HmiTarget: {hmiTarget.Name} [HMI Program]");
-            //Unified HMI software: dlls will only exist on TIA Portal V19 and newer.
+            // The WinCC Unified assemblies exist only in TIA Portal V19 and newer.
             else if (Engineering.TiaMajorVersion >= 19)
                 AppendUnifiedSoftware(sb, software, ancestorStates, hasOtherItems);
         }
@@ -2416,7 +2394,6 @@ namespace TiaMcpServer.Siemens
                     var hasBlocks = plcSoftware.BlockGroup != null;
                     var hasTypes = plcSoftware.TypeGroup != null;
                     
-                    // Add blocks section
                     if (hasBlocks)
                     {
                         var blockGroup = plcSoftware.BlockGroup;
@@ -2426,7 +2403,6 @@ namespace TiaMcpServer.Siemens
                         }
                     }
                     
-                    // Add types section
                     if (hasTypes)
                     {
                         var typeGroup = plcSoftware.TypeGroup;
@@ -2437,7 +2413,6 @@ namespace TiaMcpServer.Siemens
                     }
                     
                     
-                    // Execute sections
                     for (int i = 0; i < sections.Count; i++)
                     {
                         sections[i]();
@@ -2459,18 +2434,15 @@ namespace TiaMcpServer.Siemens
         
         private void GetSoftwareTreeBlockGroup(StringBuilder sb, PlcBlockGroup blockGroup, List<bool> ancestorStates, string groupLabel, bool isLastSection)
         {
-            sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastSection)}{groupLabel}"); // [Collection]
+            sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastSection)}{groupLabel}");
             var newAncestorStates = new List<bool>(ancestorStates) { isLastSection };
             
-            // Get blocks in this group
             var blocks = blockGroup.Blocks.ToList();
             var subGroups = blockGroup.Groups.ToList();
             
-            // First, add all blocks
             for (int i = 0; i < blocks.Count; i++)
             {
                 var block = blocks[i];
-                // Block is last only if it's the last block AND there are no subgroups following
                 var isLastBlock = (i == blocks.Count - 1) && (subGroups.Count == 0);
 
                 var blockTypeName = new[] { "ArrayDB", "GlobalDB", "InstanceDB" }.Contains(block.GetType().Name)
@@ -2480,13 +2452,12 @@ namespace TiaMcpServer.Siemens
                 sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastBlock)}{block.Name} [{blockTypeName}{block.Number}, {block.ProgrammingLanguage}]");
             }
             
-            // Then, add all subgroups recursively
             for (int i = 0; i < subGroups.Count; i++)
             {
                 var subGroup = subGroups[i];
                 var isLastGroup = i == subGroups.Count - 1;
                 
-                sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastGroup)}{subGroup.Name}"); // [Block Group]
+                sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastGroup)}{subGroup.Name}");
 
                 var groupAncestorStates = new List<bool>(newAncestorStates) { isLastGroup };
                 GetSoftwareTreeBlockGroupRecursive(sb, subGroup, groupAncestorStates);
@@ -2495,15 +2466,12 @@ namespace TiaMcpServer.Siemens
         
         private void GetSoftwareTreeBlockGroupRecursive(StringBuilder sb, PlcBlockGroup blockGroup, List<bool> ancestorStates)
         {
-            // Get blocks in this group
             var blocks = blockGroup.Blocks.ToList();
             var subGroups = blockGroup.Groups.ToList();
             
-            // First, add all blocks
             for (int i = 0; i < blocks.Count; i++)
             {
                 var block = blocks[i];
-                // Block is last only if it's the last block AND there are no subgroups following
                 var isLastBlock = (i == blocks.Count - 1) && (subGroups.Count == 0);
 
                 var blockTypeName = new[] { "ArrayDB", "GlobalDB", "InstanceDB" }.Contains(block.GetType().Name)
@@ -2513,13 +2481,12 @@ namespace TiaMcpServer.Siemens
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastBlock)}{block.Name} [{blockTypeName}{block.Number}, {block.ProgrammingLanguage}]");
             }
             
-            // Then, add all subgroups recursively
             for (int i = 0; i < subGroups.Count; i++)
             {
                 var subGroup = subGroups[i];
                 var isLastGroup = i == subGroups.Count - 1;
                 
-                sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastGroup)}{subGroup.Name}"); // [Block Group]
+                sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastGroup)}{subGroup.Name}");
 
                 var groupAncestorStates = new List<bool>(ancestorStates) { isLastGroup };
                 GetSoftwareTreeBlockGroupRecursive(sb, subGroup, groupAncestorStates);
@@ -2529,18 +2496,15 @@ namespace TiaMcpServer.Siemens
         private void GetSoftwareTreeTypeGroup(StringBuilder sb, PlcTypeGroup typeGroup, List<bool> ancestorStates, string groupLabel, bool isLastSection)
         {
             
-            sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastSection)}{groupLabel}"); // [Collection]
+            sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastSection)}{groupLabel}");
             var newAncestorStates = new List<bool>(ancestorStates) { isLastSection };
             
-            // Get types in this group
             var types = typeGroup.Types.ToList();
             var subGroups = typeGroup.Groups.ToList();
             
-            // First, add all types
             for (int i = 0; i < types.Count; i++)
             {
                 var type = types[i];
-                // Type is last only if it's the last type AND there are no subgroups following
                 var isLastType = (i == types.Count - 1) && (subGroups.Count == 0);
 
                 var typeTypeName = type.GetType().Name;
@@ -2549,13 +2513,12 @@ namespace TiaMcpServer.Siemens
                 sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastType)}{type.Name} [{typeTypeName}]");
             }
             
-            // Then, add all subgroups recursively
             for (int i = 0; i < subGroups.Count; i++)
             {
                 var subGroup = subGroups[i];
                 var isLastGroup = i == subGroups.Count - 1;
                 
-                sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastGroup)}{subGroup.Name}"); // [Type Group]
+                sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastGroup)}{subGroup.Name}");
 
                 var groupAncestorStates = new List<bool>(newAncestorStates) { isLastGroup };
                 GetSoftwareTreeTypeGroupRecursive(sb, subGroup, groupAncestorStates);
@@ -2564,15 +2527,12 @@ namespace TiaMcpServer.Siemens
         
         private void GetSoftwareTreeTypeGroupRecursive(StringBuilder sb, PlcTypeGroup typeGroup, List<bool> ancestorStates)
         {
-            // Get types in this group
             var types = typeGroup.Types.ToList();
             var subGroups = typeGroup.Groups.ToList();
             
-            // First, add all types
             for (int i = 0; i < types.Count; i++)
             {
                 var type = types[i];
-                // Type is last only if it's the last type AND there are no subgroups following
                 var isLastType = (i == types.Count - 1) && (subGroups.Count == 0);
 
                 var typeTypeName = type.GetType().Name;
@@ -2581,13 +2541,12 @@ namespace TiaMcpServer.Siemens
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastType)}{type.Name} [{typeTypeName}]");
             }
             
-            // Then, add all subgroups recursively
             for (int i = 0; i < subGroups.Count; i++)
             {
                 var subGroup = subGroups[i];
                 var isLastGroup = i == subGroups.Count - 1;
                 
-                sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastGroup)}{subGroup.Name}"); // [Type Group]
+                sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastGroup)}{subGroup.Name}");
 
                 var groupAncestorStates = new List<bool>(ancestorStates) { isLastGroup };
                 GetSoftwareTreeTypeGroupRecursive(sb, subGroup, groupAncestorStates);
@@ -2620,7 +2579,6 @@ namespace TiaMcpServer.Siemens
                 }
 
 
-                // Split the path by '/' to get each group name
                 var groupNames = groupPath.Split(['/'], StringSplitOptions.RemoveEmptyEntries).ToList();
                 PlcBlockGroup? currentGroup = plcSoftware.BlockGroup;
 
@@ -2697,10 +2655,9 @@ namespace TiaMcpServer.Siemens
             {
                 try
                 {
-                    //group = (PlcBlockGroup) group.Parent;
                     if (group is PlcBlockSystemGroup systemGroup)
                     {
-                        // do not get parent for system group
+                        // A system group is the root of the path.
                         break;
                     }
 
@@ -2708,7 +2665,7 @@ namespace TiaMcpServer.Siemens
                 }
                 catch (Exception)
                 {
-                    // Handle any exceptions that may occur while accessing the parent
+                    // The parent is not accessible: return the path resolved so far.
                     break;
                 }
 
@@ -2735,10 +2692,9 @@ namespace TiaMcpServer.Siemens
             {
                 try
                 {
-                    //group = (PlcTypeGroup) group.Parent;
                     if (group is PlcTypeSystemGroup systemGroup)
                     {
-                        // do not get parent for system group
+                        // A system group is the root of the path.
                         break;
                     }
 
@@ -2746,7 +2702,7 @@ namespace TiaMcpServer.Siemens
                 }
                 catch (Exception)
                 {
-                    // Handle any exceptions that may occur while accessing the parent
+                    // The parent is not accessible: return the path resolved so far.
                     break;
                 }
 
@@ -2775,12 +2731,12 @@ namespace TiaMcpServer.Siemens
                     {
                         if (!string.IsNullOrEmpty(regexName) && !Regex.IsMatch(device.Name, regexName, RegexOptions.IgnoreCase))
                         {
-                            continue; // Skip this device if it doesn't match the pattern
+                            continue;
                         }
                     }
                     catch (Exception)
                     {
-                        // Invalid regex pattern, skip this device
+                        // Invalid patterns match nothing.
                         continue;
                     }
 
@@ -2810,12 +2766,12 @@ namespace TiaMcpServer.Siemens
                     {
                         if (!string.IsNullOrEmpty(regexName) && !Regex.IsMatch(block.Name, regexName, RegexOptions.IgnoreCase))
                         {
-                            continue; // Skip this block if it doesn't match the pattern
+                            continue;
                         }
                     }
                     catch (Exception)
                     {
-                        // Invalid regex pattern, skip this block
+                        // Invalid patterns match nothing.
                         continue;
                     }
 
@@ -2845,12 +2801,12 @@ namespace TiaMcpServer.Siemens
                     {
                         if (!string.IsNullOrEmpty(regexName) && !Regex.IsMatch(type.Name, regexName, RegexOptions.IgnoreCase))
                         {
-                            continue; // Skip this block if it doesn't match the pattern
+                            continue;
                         }
                     }
                     catch (Exception)
                     {
-                        // Invalid regex pattern, skip this block
+                        // Invalid patterns match nothing.
                         continue;
                     }
 

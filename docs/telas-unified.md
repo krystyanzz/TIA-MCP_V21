@@ -9,11 +9,9 @@
 - `DeleteUnifiedShapes`, `DeleteUnifiedScreen`, `DeleteUnifiedScreenIfExists`.
 - `ListUnifiedScreens`, `InspectUnifiedReferenceScreen`: conferência sem alterar nada.
 
-`CreateUnifiedScreenFromPlan` não é mais oferecida: não conseguia criar itens de tela na API do V21.
-
-Nada é salvo automaticamente. O lote de formas mantém as que deram certo e informa as que falharam;
-tags e animações são aplicadas por inteiro ou não são aplicadas. Um lote só teve sucesso quando
-`failedCount == 0`.
+Nada é salvo automaticamente. O lote de formas mantém as que foram criadas e informa as que falharam;
+o lote só está completo quando `failedCount == 0`. Tags e animações são aplicadas por inteiro ou não são
+aplicadas.
 
 ## Formas
 
@@ -34,22 +32,21 @@ O polígono é fechado pelo WinCC; não repita o primeiro ponto.
 
 ## Limites conhecidos
 
-- **Linhas e polígonos com muitos vértices.** Em experiências anteriores, em telas grandes, a API perdia
-  ou reordenava vértices. Hoje a ferramenta relê a geometria e reporta a falha. No teste mais recente,
-  em tela pequena, linhas de 2, 3 e 5 pontos e polígonos de 4 e 6 pontos foram gravados corretamente.
-  Em telas cheias isso não foi repetido.
+- **Linhas e polígonos com muitos vértices.** Em telas grandes, a API já perdeu ou reordenou vértices. A
+  ferramenta relê a geometria e informa a falha. A gravação foi validada em tela pequena, com linhas de
+  até 5 pontos e polígonos de até 6; em telas com muitos objetos, ainda não.
 - Prefira formas sem lista de pontos quando possível: `Rectangle` para traços horizontais e verticais,
   `Circle` e `Ellipse` em vez de polígonos facetados.
-- Texto estático em `HmiText` já retornou `invalid format`; confira no seu projeto.
-- A compilação do software Unified não é exposta pela API usada.
-- Animações e Runtime não foram testados em execução.
+- Texto estático em `HmiText` pode retornar `invalid format`; confira no projeto de destino.
+- `CompileSoftware` compila o painel inteiro, pois a API não compila o software Unified isoladamente.
+- As animações não foram validadas em Runtime.
 
 ## Antes de substituir ou salvar
 
 1. Crie os objetos novos **antes** de apagar os antigos.
 2. Confira com `InspectUnifiedReferenceScreen`: nomes, tipos, posições e pontos.
 3. Abra a tela no TIA Portal e confira visualmente.
-4. Só então salve com `SaveProject`. Fechar sem salvar descarta tudo o que foi feito.
+4. Salve com `SaveProject`. Fechar sem salvar descarta todas as alterações.
 
 Para lotes muito longos, `tools/tia_mcp_batch_runner.py` executa os arquivos de chamadas em uma única
 sessão, com registro do que já terminou. Se uma chamada for interrompida, confira a tela antes de repetir.

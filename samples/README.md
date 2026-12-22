@@ -1,8 +1,6 @@
 # Samples
 
-Example configuration files for connecting clients to the TiaMcpServer.
+Client configuration templates. Replace `<path-to>` with the location of the repository.
 
-- `vscode/` – sample `mcp.json` for the VS Code extension.
-- `claude/` – sample configuration for Claude Desktop.
-
-Use these as templates and adjust paths for your local installation.
+- `claude/claude_desktop_config.json`: Claude Desktop
+- `vscode/mcp.json`: Visual Studio Code

@@ -1,12 +1,9 @@
 {
-    "servers": {
-        "vscode-tiaportal-mcp": {
-        "command": "c:\\Users\\<user>\\.vscode\\extensions\\jheilingbrunner.vscode-tiaportal-mcp-<version>\\srv\\net48\\TiaMcpServer.exe",
-        "args": [
-            "--tia-major-version",
-            "21"
-        ],
-        "env": {}
-        }
+  "servers": {
+    "tia": {
+      "type": "stdio",
+      "command": "<path-to>\\src\\TiaMcpServer\\bin\\Release\\net48\\TiaMcpServer.exe",
+      "args": ["--tia-major-version", "21", "--logging", "1"]
     }
+  }
 }

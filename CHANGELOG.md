@@ -1,5 +1,32 @@
 # Change Log
 
+## [Unreleased]
+
+### Added
+
+- PLC tags by CSV, source export for Git, bill of materials and watch tables
+- Reference search, Software Units, library access and tag table deletion
+- Bulk loading of Unified tags (CSV) and shapes (JSON)
+
+### Changed
+
+- Listings are summarized and paged; PLC and HMI lookups are cached; batches run in transactions
+- Tools declare read-only or destructive behavior, and calls run one at a time
+- `CloseProject` refuses unsaved changes unless `discardChanges` is true
+- Documentation reorganized into topic guides under `docs/`
+
+### Fixed
+
+- Exports stay inside the selected folder, and tag exports only write `.csv` files
+- `ExportPlcSources` keeps edited files and refuses the folder of another PLC
+- SIMATIC SD document export
+- `DeleteUnifiedTags` deletes all requested tags or none
+- SCL overwrite protection finds names on a separate line
+
+### Removed
+
+- `CreateUnifiedScreenFromPlan`, which could not create screen items through the V21 API
+
 ## [0.0.16] - 2025-09-02
 
 - New: ImportFromDocuments and ImportBlocksFromDocuments (V20+)
@@ -7,7 +34,6 @@
 - UX: Pre-check .s7res for missing en-US tags; warnings surfaced in responses
 - Docs: README updates, prompts note V20+ and known LAD en-US limitation
 - Refactor: Updated all McpException throws to SDK signature with McpErrorCode
-- Chore: Added TODOs for tests/docs
 
 ## [0.0.15] - 2025-08-30
 
@@ -72,5 +98,5 @@
 
 ## [0.0.3] - 2025-06-23
 
-- Release on Visual Studio Code Narketplace
+- Release on Visual Studio Code Marketplace
 

@@ -21,7 +21,7 @@ namespace TiaMcpServer.Test
 
             var loggerFactory = LoggerFactory.Create(builder =>
             {
-                builder.AddConsole(); // or AddDebug(), AddTraceSource(), etc.
+                builder.AddConsole();
                 builder.SetMinimumLevel(LogLevel.Debug);
             });
 
@@ -63,7 +63,6 @@ namespace TiaMcpServer.Test
 
             Assert.IsNotNull(projects, "Failed to retrieve open projects");
 
-            // Assert.IsTrue(projects?.Count > 0, "No open projects found");
         }
 
         
@@ -105,7 +104,6 @@ namespace TiaMcpServer.Test
 
             Assert.IsNotNull(projects, "Failed to retrieve open projects");
 
-            // Assert.IsTrue(projects?.Count > 0, "No open projects found");
         }
 
         [TestMethod]

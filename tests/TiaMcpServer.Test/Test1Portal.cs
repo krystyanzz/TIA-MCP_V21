@@ -20,7 +20,7 @@ namespace TiaMcpServer.Test
 
             var loggerFactory = LoggerFactory.Create(builder =>
             {
-                builder.AddConsole(); // or AddDebug(), AddTraceSource(), etc.
+                builder.AddConsole();
                 builder.SetMinimumLevel(LogLevel.Debug);
             });
 
@@ -31,7 +31,6 @@ namespace TiaMcpServer.Test
         [TestCleanup]
         public void ClassCleanup()
         {
-            // ...
         }
 
         [TestMethod]

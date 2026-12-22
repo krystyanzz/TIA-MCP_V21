@@ -86,13 +86,10 @@ namespace TiaMcpServer.Test
         }
 
         [TestMethod]
-        //[DataRow(Settings.Project1ProjectPath)]
-        //[DataRow(Settings.Session1ProjectPath)]
         public void Test_503_McpServer_GetProjects()
         {
 
             McpServer.Connect();
-            //McpServer.OpenProject(projectPath);
 
             var success = true;
             var response = McpServer.GetProjects();
@@ -119,7 +116,6 @@ namespace TiaMcpServer.Test
                 }
             }
 
-            //McpServer.CloseProject();
 
             Assert.IsTrue(success, "McpServer failed");
         }
