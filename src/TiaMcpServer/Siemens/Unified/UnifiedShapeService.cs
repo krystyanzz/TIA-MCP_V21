@@ -999,7 +999,7 @@ namespace TiaMcpServer.Siemens.Unified
         }
 
         /// <summary>
-        /// Recolour the fills of an existing screen in place, keeping every object's
+        /// Recolors the fills of an existing screen in place, keeping every object's
         /// own BackFillPattern, geometry, name and position in the z-order.
         /// </summary>
         public UnifiedUniformFillResult RecolourFills(
@@ -1032,9 +1032,8 @@ namespace TiaMcpServer.Siemens.Unified
 
             Color parsedBack = ParseColor(backColor);
             Color parsedAlternate = ParseColor(alternateBackColor);
-            // A Solid fill ignores the alternate colour outright, so recolouring alone
-            // leaves a flat surface. Setting the pattern is what turns the pair into a
-            // gradient; leaving it null keeps whatever each object already had.
+            // A solid fill ignores the alternate color, so a gradient also needs a fill pattern.
+            // A null pattern keeps the current setting of each object.
             global::Siemens.Engineering.HmiUnified.UI.Enum.HmiFillPattern? parsedPattern =
                 string.IsNullOrWhiteSpace(backFillPattern)
                     ? (global::Siemens.Engineering.HmiUnified.UI.Enum.HmiFillPattern?)null
@@ -1833,7 +1832,7 @@ namespace TiaMcpServer.Siemens.Unified
                 throw new InvalidOperationException($"Unified HMI device '{hmiDeviceName}' was not found or is not WinCC Unified software.");
             }
 
-            // All or nothing: a name that does not exist is an error, so nobody carries on as if it were gone.
+            // All or nothing: a name that does not exist is an error, so a partial deletion is never reported as success.
             var wanted = names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var missing = wanted.Where(name => software.Tags.Find(name) == null).ToList();
             if (missing.Count > 0)
@@ -2431,7 +2430,7 @@ namespace TiaMcpServer.Siemens.Unified
                         ellipse.RadiusY = Require(spec.RadiusY, "RadiusY");
                         if (spec.BorderColor != null) ellipse.BorderColor = ParseColor(spec.BorderColor);
                         if (spec.BackColor != null) ellipse.BackColor = ParseColor(spec.BackColor);
-                        // Same omission as Circle: the default alternate colour is pure green.
+                        // The default alternate color in TIA Portal is pure green.
                         if (spec.AlternateBackColor != null) ellipse.AlternateBackColor = ParseColor(spec.AlternateBackColor);
                         if (spec.BackFillPattern != null)
                         {
@@ -2448,8 +2447,7 @@ namespace TiaMcpServer.Siemens.Unified
                         circle.Radius = Require(spec.Radius, "Radius");
                         if (spec.BorderColor != null) circle.BorderColor = ParseColor(spec.BorderColor);
                         if (spec.BackColor != null) circle.BackColor = ParseColor(spec.BackColor);
-                        // Without this the circle keeps TIA's default alternate colour, which is
-                        // pure green; any gradient pattern then blends grey into green.
+                        // The default alternate color in TIA Portal is pure green and would show in gradients.
                         if (spec.AlternateBackColor != null) circle.AlternateBackColor = ParseColor(spec.AlternateBackColor);
                         if (spec.BackFillPattern != null)
                         {
@@ -2560,12 +2558,8 @@ namespace TiaMcpServer.Siemens.Unified
                 throw new ArgumentException("At least two points are required.");
             }
 
-            // V21 creates HmiPolyline/HmiPolygon with two mandatory default
-            // points. They cannot be deleted because the collection enforces a
-            // minimum size of two. Reuse them by assigning the requested X/Y,
-            // then create or remove only points beyond that mandatory pair.
-            // Appending without replacing the defaults makes every shape run
-            // through the screen origin and renders a fan of spurious lines.
+            // V21 creates these objects with two mandatory points that cannot be deleted.
+            // Reuse them for the first vertices; otherwise the shape would start at the screen origin.
             var existingPoints = points.ToList();
             for (int index = 0; index < spec.Points.Count; index++)
             {
@@ -2608,12 +2602,8 @@ namespace TiaMcpServer.Siemens.Unified
             poly.Width = width;
             poly.Height = height;
 
-            // Setting Width/Height rescales the point coordinates - the polygon path
-            // has always compensated for this by reapplying the vertices afterwards,
-            // and this path never did. That omission is why polylines of more than a
-            // few points were written with the wrong geometry. Reapply once, through
-            // a list materialised a single time so both coordinates of a vertex are
-            // written to the same point object.
+            // Setting Width/Height rescales the point coordinates, so the vertices are reapplied.
+            // The list is materialized once so both coordinates are written to the same point object.
             var live = poly.Points.ToList();
             for (int index = 0; index < localPoints.Count && index < live.Count; index++)
             {
@@ -2625,10 +2615,7 @@ namespace TiaMcpServer.Siemens.Unified
             poly.Width = width;
             poly.Height = height;
 
-            // Verify the vertex SEQUENCE actually survived. This path previously
-            // returned without checking anything, so a polyline whose points TIA
-            // reordered or dropped was reported as created successfully and the
-            // caller had no way to know its outline was wrong.
+            // TIA Portal can reorder or drop points, so the stored vertex sequence is verified.
             var expectedKeys = spec.Points.Select(PointKey).ToList();
             var actualKeys = poly.Points
                 .Select(point => new UnifiedShapePoint { X = point.X, Y = point.Y })
@@ -2709,14 +2696,10 @@ namespace TiaMcpServer.Siemens.Unified
             polygon.Width = width;
             polygon.Height = height;
 
-            // A new V21 polygon exposes three mandatory points. Keep them as
-            // real vertices and append the remaining vertices directly. Four
-            // temporary extrema prevent TIA from renormalizing the local
-            // coordinate system while the mandatory vertices are replaced.
-            // Deleting point-composition entries is unreliable in this API, so
-            // the extrema are finally collapsed onto the last real vertex as
-            // consecutive duplicates. They add no segment and do not change
-            // the filled geometry.
+            // A new V21 polygon has three mandatory points, reused here as real vertices.
+            // Four temporary guard points keep TIA Portal from renormalizing the local coordinates while
+            // those vertices are replaced. Points cannot be deleted reliably, so the guards are finally
+            // collapsed onto the last vertex, which adds no segment and keeps the geometry.
             var requestedSlots = polygon.Points.ToList();
             if (requestedSlots.Count != 3)
             {
@@ -2753,14 +2736,9 @@ namespace TiaMcpServer.Siemens.Unified
             polygon.Width = width;
             polygon.Height = height;
 
-            // Setting Width/Height can rescale point coordinates. Reapply the
-            // requested coordinates once after the final bounds are fixed and
-            // do not resize the object again afterwards.
-            //
-            // Collapse the guards FIRST and the real vertices LAST. Writing a
-            // point can make TIA renormalize the shape and rescale the others,
-            // so whichever group is written last is the one guaranteed to hold
-            // its requested values - and that has to be the real geometry.
+            // Setting Width/Height can rescale the points, so coordinates are reapplied after the final
+            // bounds are set. Writing a point can also rescale the others: collapse the guards first and
+            // write the real vertices last, so that they keep the requested values.
             foreach (var guard in guards)
             {
                 guard.X = terminalPoint.X;
@@ -2796,11 +2774,8 @@ namespace TiaMcpServer.Siemens.Unified
                     $"actual=[{string.Join(";", actualPointKeys)}].");
             }
 
-            // The requested vertex SEQUENCE must survive, not just the bounding
-            // box. Reordered vertices keep the bounds intact while changing the
-            // outline, so a bounds-only check passes on visibly wrong geometry.
-            // The collapsed guards show up as consecutive duplicates of the last
-            // real vertex and add no segment, so compare the deduplicated run.
+            // Compare the vertex sequence, since reordered vertices can keep the same bounds.
+            // Collapsed guards appear as consecutive duplicates of the last vertex and are ignored.
             var actualSequence = normalizedActualPoints
                 .Select(point => $"{polygon.Left + point.X},{polygon.Top + point.Y}")
                 .ToList();

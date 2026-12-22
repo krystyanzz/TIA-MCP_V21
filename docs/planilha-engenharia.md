@@ -24,8 +24,8 @@ Preserve os cabeçalhos e use valores literais: fórmulas são recusadas.
 Todas recebem `expectedProjectPath` (caminho completo do `.ap21`), o CLP, a IHM quando aplicável e
 `workbookPath`.
 
-**Elas aplicam em uma única chamada.** Para só validar e ver o plano, use `previewOnly=true`. Se quiser
-garantir que nada mudou entre a prévia e a aplicação, devolva o `planId` recebido em `applyPlan`.
+**Elas aplicam em uma única chamada.** Para apenas validar e ver o plano, use `previewOnly=true`. Para
+garantir que nada mudou entre a prévia e a aplicação, informe em `applyPlan` o `planId` recebido.
 Nada é salvo automaticamente. Depois, `ImportEngineeringSpreadsheet` com `inspectOnly=true` confere os
 itens no projeto.
 

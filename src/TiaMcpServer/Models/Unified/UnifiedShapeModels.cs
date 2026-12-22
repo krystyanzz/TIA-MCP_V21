@@ -35,7 +35,7 @@ namespace TiaMcpServer.Models.Unified
         // Polyline / Polygon
         public List<UnifiedShapePoint>? Points { get; set; }
 
-        // Style (hex colors like "#RRGGBB")
+        // Style: colors as "#RRGGBB"
         public string? LineColor { get; set; }
         public string? BorderColor { get; set; }
         public string? BackColor { get; set; }

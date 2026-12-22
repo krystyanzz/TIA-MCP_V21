@@ -3,7 +3,7 @@
     public class CliOptions
     {
         public int? TiaMajorVersion { get; set; }
-        public int? Logging { get; set; } // "stdio" or "http"
+        public int? Logging { get; set; } // 1 = stderr, 2 = debug output, 3 = Windows Event Log
 
         public static CliOptions ParseArgs(string[] args)
         {

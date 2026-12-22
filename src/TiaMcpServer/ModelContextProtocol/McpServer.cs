@@ -293,10 +293,8 @@ namespace TiaMcpServer.ModelContextProtocol
         {
             try
             {
-                // get project extension
                 string extension = Path.GetExtension(path).ToLowerInvariant();
 
-                // use regex to check if extension is .ap\d+ or .als\d+
                 if (!Regex.IsMatch(extension, @"^\.ap\d+$") &&
                     !Regex.IsMatch(extension, @"^\.als\d+$"))
                 {
@@ -864,18 +862,18 @@ namespace TiaMcpServer.ModelContextProtocol
                         }
                     };
                 }
-                // Should not be reachable because Portal.ExportBlock throws on failure
+                // Defensive: Portal.ExportBlock throws on failure.
                 throw new McpException($"Failed exporting block from '{blockPath}' to '{exportPath}'", McpErrorCode.InternalError);
             }
             catch (TiaMcpServer.Siemens.PortalException pex)
             {
-                // Map known portal errors to sharper MCP errors and messages.
+                // Map portal error codes to specific MCP errors.
                 switch (pex.Code)
                 {
                     case TiaMcpServer.Siemens.PortalErrorCode.NotFound:
                         {
                             var suggestionNote = string.Empty;
-                            // If the path has no '/', it may be incomplete; build suggestions using Portal's regex search and path resolver
+                            // A bare name is ambiguous: suggest matching full paths.
                             if (!string.IsNullOrEmpty(blockPath) && !blockPath.Contains('/'))
                             {
                                 try
@@ -901,7 +899,7 @@ namespace TiaMcpServer.ModelContextProtocol
                                 }
                                 catch
                                 {
-                                    // Best-effort suggestions only
+                                    // Suggestions are optional; the original error is still reported.
                                 }
                             }
 
@@ -911,7 +909,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
                     case TiaMcpServer.Siemens.PortalErrorCode.ExportFailed:
                         {
-                            // Relay underlying portal error with concise reason; log full details
+                            // Return a concise reason and log the full details.
                             var reason = pex.InnerException?.Message?.Trim();
                             var msg = "Failed to export block.";
                             if (!string.IsNullOrEmpty(reason)) msg += $" Reason: {reason}";
@@ -929,7 +927,6 @@ namespace TiaMcpServer.ModelContextProtocol
                         }
                 }
 
-                // Fallback
                 throw new McpException(pex.Message, McpErrorCode.InternalError);
             }
             catch (Exception ex) when (ex is not McpException)
@@ -977,7 +974,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
             catch
             {
-                return string.Empty; // best effort only
+                return string.Empty;
             }
         }
         [McpServerTool(Name = "ImportBlock", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import a block file to plc software")]
@@ -1338,7 +1335,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
                 var option = ParseImportDocumentOption(importOption);
 
-                // Pre-check .s7res for missing en-US tags
+                // Warn about .s7res items without en-US text, which can make the import fail.
                 var warnings = new JsonArray();
                 try
                 {
@@ -1403,7 +1400,7 @@ namespace TiaMcpServer.ModelContextProtocol
                     throw new McpException("ImportBlocksFromDocuments requires TIA Portal V21", McpErrorCode.InvalidParams);
                 }
 
-                // Determine total by scanning .s7dcl files matching regex
+                // Count the matching .s7dcl files for progress reporting.
                 int total = 0;
                 var scanWarnings = new JsonArray();
                 try
@@ -1435,7 +1432,7 @@ namespace TiaMcpServer.ModelContextProtocol
                         }
                     }
                 }
-                catch { /* ignore pre-scan errors */ }
+                catch { /* The scan is informative only; the import reports its own errors. */ }
 
                 if (progressToken != null)
                 {
@@ -1479,13 +1476,13 @@ namespace TiaMcpServer.ModelContextProtocol
 
             var normalized = option.Trim();
 
-            // Primary: accept exact enum names (case-insensitive)
+            // Exact enum names, case-insensitive.
             if (Enum.TryParse<ImportDocumentOptions>(normalized, ignoreCase: true, out var parsed))
             {
                 return parsed;
             }
 
-            // Aliases and common misspellings
+            // Accepted aliases and common misspellings.
             switch (normalized.ToLowerInvariant())
             {
                 case "override": return ImportDocumentOptions.Override;

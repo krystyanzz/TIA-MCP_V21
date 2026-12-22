@@ -31,7 +31,7 @@ namespace TiaMcpServer
             AppDomain.CurrentDomain.AssemblyResolve += Engineering.Resolver;
             Openness.Initialize(Engineering.TiaMajorVersion);
 
-            // Ensure user is in user group 'Siemens TIA Openness'
+            // Openness requires membership in the 'Siemens TIA Openness' Windows group.
             if (await Openness.IsUserInGroup())
             {
                 Portal? startupPortal = null;
@@ -99,7 +99,7 @@ namespace TiaMcpServer
                     switch (options.Logging)
                     {
                         case 1:
-                            // ATTENTION: For STDIO, logs must go to stderr!
+                            // stdout carries the JSON-RPC stream, so logs must go to stderr.
                             builder.Logging.AddConsole(options =>
                             {
                                 options.LogToStandardErrorThreshold = LogLevel.Trace;
@@ -107,23 +107,22 @@ namespace TiaMcpServer
                             break;
 
                         case 2:
-                            // Visual Studio Debug Output / Sysinternals.DebugView
+                            // Visual Studio debug output or Sysinternals DebugView.
                             builder.Logging.AddDebug();
                             builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
                             builder.Logging.AddFilter("ModelContextProtocol", LogLevel.Information);
                             builder.Logging.AddFilter("TiaMcpServer", LogLevel.Debug);
 
-                            // Log Level for Debug Output
                             builder.Logging.SetMinimumLevel(LogLevel.Debug);
                             break;
 
                         case 3:
-                            // Windows Event Log
+                            // Windows Event Log.
                             builder.Logging.AddEventLog();
                             break;
 
                         default:
-                            // no logging
+                            // Logging disabled.
                             break;
                     }
                 }
@@ -138,7 +137,6 @@ namespace TiaMcpServer
                 var toolGate = new ToolCallGate();
                 builder.Services.PostConfigure<McpServerOptions>(server => SerializedTool.WrapAll(server, toolGate));
 
-                // Register the Portal service for dependency injection
                 if (startupPortal == null)
                 {
                     builder.Services.AddSingleton<Portal>();
@@ -155,13 +153,11 @@ namespace TiaMcpServer
 
                 var host = builder.Build();
 
-                // Set the service provider for the MCP server, to retrieve Portal with injected logger
+                // The static tool methods resolve their services through this provider.
                 McpServer.SetServiceProvider(host.Services);
 
-                // Set the logger for the MCP server
                 McpServer.Logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("McpServer");
 
-                // log a bit of information about the server start
                 if (options != null && options.Logging != null && options.Logging > 0)
                 {
                     var logger = host.Services.GetRequiredService<ILogger<Program>>();
