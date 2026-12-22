@@ -202,18 +202,19 @@ namespace TiaMcpServer.Siemens
                 var items = new[] { (Item: module, Path: root) }.Concat(children);
                 foreach (var (item, path) in items)
                 {
+                    var described = new HashSet<AddressIoType>();
                     foreach (var address in item.Addresses)
                     {
                         order ??= TryAttribute(module, "OrderNumber")?.ToString();
                         var direction = address.IoType;
                         var start = address.StartAddress;
                         var bits = address.Length;
-                        // Siemens 6ES7526-2BF00-0AB0 manual, table 4-4: only QB x+0 is user output.
                         var channels = new List<object>();
-                        if (KnownOutputByte(order, direction, bits) && start >= 0)
+                        if (start >= 0 && (direction == AddressIoType.Input || direction == AddressIoType.Output) && described.Add(direction))
                         {
-                            for (int channel = 0; channel < 8; channel++)
-                                channels.Add(new { channel, logicalAddress = $"%Q{start}.{channel}" });
+                            var area = direction == AddressIoType.Input ? 'I' : 'Q';
+                            foreach (var (number, offset, width) in Channels(item, direction, bits))
+                                channels.Add(new { channel = number, logicalAddress = IoAddress.Format(area, start * 8 + offset, width) });
                         }
                         ranges.Add(new
                         {

@@ -133,7 +133,8 @@ namespace TiaMcpServer.Models.Unified
     public sealed class UnifiedTagSpec
     {
         public string Name { get; set; } = string.Empty;
-        public string DataType { get; set; } = "Bool"; // Validated on V21: Bool, Int, DInt, Real, Word.
+        // Validated on V21: Bool, Int, DInt, Real, Word. Empty keeps the current type (new tags: Bool).
+        public string DataType { get; set; } = string.Empty;
         public bool? BoolValue { get; set; }
         public int? IntValue { get; set; }
         public string Connection { get; set; } = string.Empty;
@@ -202,7 +203,8 @@ namespace TiaMcpServer.Models.Unified
         public string ShapeName { get; set; } = string.Empty;
         public string PropertyName { get; set; } = "BackColor";
         public string TagName { get; set; } = string.Empty;
-        // Mapping: tag value -> hex color. Keys are stringified values, e.g. "0","1".
+        // Mapping: tag value -> result. Keys: "true", "false", a number ("2") or a range ("10..20").
+        // Values: a color ("#FF0000"), "true"/"false" or a number, according to the property.
         public Dictionary<string, string> ValueToColor { get; set; } = new Dictionary<string, string>();
         // Custom widget containers: name of the Interface property to dynamize
         // (e.g. "BasicColor"); PropertyName is then ignored.

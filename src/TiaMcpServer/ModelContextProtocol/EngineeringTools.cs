@@ -28,14 +28,14 @@ namespace TiaMcpServer.ModelContextProtocol
         public static object AutoAssignIoAddresses(string expectedProjectPath, string[] cpuPath, string direction,
             int startByte = 0, string? applyPlan = null) => PlcProjectTools.Execute("AutoAssignIoAddresses", () => Portal.OrganizeIo(expectedProjectPath, cpuPath, direction, startByte, applyPlan));
 
-        [McpServerTool(Name = "GenerateBooleanFc", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Preview or create a new LAD, FBD or SCL function. AND conditions into ResultOk. FBD accepts 2-32 unique Bool inputs and | for OR inside a condition, e.g. Auto|Manual, !Fault. Prefix a name with ! for negation. Does not call the FC or save.")]
+        [McpServerTool(Name = "GenerateBooleanFc", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Create a new LAD, FBD or SCL function in one call (apply=false only previews). AND conditions into ResultOk. FBD accepts 2-32 unique Bool inputs and | for OR inside a condition, e.g. Auto|Manual, !Fault. Prefix a name with ! for negation. Does not call the FC or save.")]
         public static object GenerateBooleanFc(string expectedProjectPath, string softwarePath, string blockName,
-            string language, string[] conditions, bool apply = false) =>
+            string language, string[] conditions, bool apply = true) =>
             PlcProjectTools.Execute("GenerateBooleanFc", () => Portal.BuildBooleanFunction(expectedProjectPath, softwarePath, blockName, language, conditions, apply));
 
-        [McpServerTool(Name = "CreateUnifiedStatusScreen", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Preview or create an 800x480 Unified status screen using up to eight existing Bool tags. Verify native color dynamics. No automatic save.")]
+        [McpServerTool(Name = "CreateUnifiedStatusScreen", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Create in one call (apply=false only previews) an 800x480 Unified status screen using up to eight existing Bool tags. Verify native color dynamics. No automatic save.")]
         public static object CreateUnifiedStatusScreen(string expectedProjectPath, string hmiDeviceName, string screenName,
-            string[] tagNames, bool apply = false) => PlcProjectTools.Execute("CreateUnifiedStatusScreen", () => Portal.CreateStatusScreen(McpServer.GetRequiredService<IUnifiedShapeService>(),
+            string[] tagNames, bool apply = true) => PlcProjectTools.Execute("CreateUnifiedStatusScreen", () => Portal.CreateStatusScreen(McpServer.GetRequiredService<IUnifiedShapeService>(),
                 expectedProjectPath, hmiDeviceName, screenName, tagNames, apply));
 
         [McpServerTool(Name = "SetUnifiedStartScreen", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Preview the current and target Unified startup screens. Pass expectedCurrent from preview to apply. Does not save.")]

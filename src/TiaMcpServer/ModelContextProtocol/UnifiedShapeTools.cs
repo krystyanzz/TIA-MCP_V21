@@ -25,7 +25,22 @@ namespace TiaMcpServer.ModelContextProtocol
             [Description("Optional screen height to set (pixels)")] uint? screenHeight = null,
             [Description("Optional screen background color as hex, e.g. #C0C0C0")] string? screenBackColor = null)
         {
-            return Execute("create shapes", () => Service.CreateShapes(hmiDeviceName, screenName, shapes, createScreenIfMissing, screenWidth, screenHeight, screenBackColor));
+            return Execute("create shapes", () => McpServer.Portal.InTransaction("Create Unified shapes",
+                () => Service.CreateShapes(hmiDeviceName, screenName, shapes, createScreenIfMissing, screenWidth, screenHeight, screenBackColor)));
+        }
+
+        [McpServerTool(Name = "CreateUnifiedShapesFromFile", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Create many native shapes on one screen from a UTF-8 JSON file holding the same array that CreateUnifiedShapes accepts. Use for large screens.")]
+        public static UnifiedShapeBatchResult CreateUnifiedShapesFromFile(
+            [Description("Exact Unified HMI device name")] string hmiDeviceName,
+            [Description("Exact screen name")] string screenName,
+            [Description("Absolute path of the JSON file")] string filePath,
+            [Description("Create the screen if it does not already exist")] bool createScreenIfMissing = true,
+            [Description("Optional screen width to set (pixels)")] uint? screenWidth = null,
+            [Description("Optional screen height to set (pixels)")] uint? screenHeight = null,
+            [Description("Optional screen background color as hex")] string? screenBackColor = null)
+        {
+            return Execute("create shapes from file", () => CreateUnifiedShapes(hmiDeviceName, screenName,
+                UnifiedFiles.Shapes(UnifiedFiles.Read(filePath)), createScreenIfMissing, screenWidth, screenHeight, screenBackColor));
         }
 
         [McpServerTool(Name = "CreateUnifiedProtectedFillPolygons", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Create borderless native fill polygons followed by protective duplicate polylines so existing drawing lines remain visible. No original object is deleted, replaced, or reordered. Optionally removes the borders from all polygons while leaving every original polyline untouched. The exact current object count is required as a mutation guard. Does not save or compile the project.")]
@@ -236,6 +251,14 @@ namespace TiaMcpServer.ModelContextProtocol
             [Description("List of tag specifications")] List<UnifiedTagSpec> tags)
         {
             return Execute("create tags", () => Service.CreateTags(hmiDeviceName, tags));
+        }
+
+        [McpServerTool(Name = "CreateUnifiedTagsFromFile", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Create or update many HMI tags from a UTF-8 CSV file with columns Name, DataType, Connection, PlcTag, AccessMode, AcquisitionCycle, Address, TagTable (only Name is required). All or nothing.")]
+        public static UnifiedTagBatchResult CreateUnifiedTagsFromFile(
+            [Description("Exact Unified HMI device name")] string hmiDeviceName,
+            [Description("Absolute path of the CSV file")] string filePath)
+        {
+            return Execute("create tags from file", () => Service.CreateTags(hmiDeviceName, UnifiedFiles.Tags(UnifiedFiles.Read(filePath))));
         }
 
         [McpServerTool(Name = "DeleteUnifiedTags", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete HMI tags by exact name from a WinCC Unified device.")]

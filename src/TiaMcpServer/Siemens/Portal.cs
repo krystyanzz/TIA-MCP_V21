@@ -122,16 +122,17 @@ namespace TiaMcpServer.Siemens
             }
         }
 
-        public object? GetUnifiedSoftware(string hmiDeviceName)
+        private Tuple<DeviceItem, object>? FindUnifiedSoftware(string hmiDeviceName)
         {
-            if (_project == null || string.IsNullOrWhiteSpace(hmiDeviceName)) return null;
             foreach (var device in GetDevices())
             {
+                var deviceMatches = device.Name.Equals(hmiDeviceName, StringComparison.OrdinalIgnoreCase);
                 foreach (var item in EnumerateUnifiedDeviceItems(device.DeviceItems))
                 {
-                    if (!item.Name.Equals(hmiDeviceName, StringComparison.OrdinalIgnoreCase) && !device.Name.Equals(hmiDeviceName, StringComparison.OrdinalIgnoreCase)) continue;
-                    var container = item.GetService<SoftwareContainer>();
-                    if (container?.Software != null && container.Software.GetType().FullName?.IndexOf("HmiUnified", StringComparison.OrdinalIgnoreCase) >= 0) return container.Software;
+                    if (!deviceMatches && !item.Name.Equals(hmiDeviceName, StringComparison.OrdinalIgnoreCase)) continue;
+                    var software = item.GetService<SoftwareContainer>()?.Software;
+                    if (software != null && software.GetType().FullName?.IndexOf("HmiUnified", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return Tuple.Create(item, (object)software);
                 }
             }
             return null;
@@ -1076,74 +1077,62 @@ namespace TiaMcpServer.Siemens
                 throw new ArgumentException("Every PLC tag requires Name, DataType and LogicalAddress.", nameof(tags));
             }
 
-            PlcTagTable? table = plcSoftware.TagTableGroup.TagTables.Find(tableName);
-            bool tableCreated = table == null;
-            table ??= plcSoftware.TagTableGroup.TagTables.Create(tableName);
-            var createdTags = new List<PlcTag>();
-            var errors = new List<string>();
-
-            try
+            return InTransaction("Upsert PLC tags", () =>
             {
+                PlcTagTable? table = plcSoftware.TagTableGroup.TagTables.Find(tableName);
+                bool tableCreated = table == null;
+                table ??= plcSoftware.TagTableGroup.TagTables.Create(tableName);
+                var errors = new List<string>();
+                var actual = new List<PlcTagSpec>();
+
                 foreach (var spec in tags)
                 {
-                    PlcTag? tag = table.Tags.Find(spec.Name);
-                    if (tag == null)
+                    try
                     {
-                        tag = table.Tags.Create(spec.Name, spec.DataType, spec.LogicalAddress);
-                        createdTags.Add(tag);
+                        PlcTag? tag = table.Tags.Find(spec.Name);
+                        if (tag == null)
+                        {
+                            tag = table.Tags.Create(spec.Name, spec.DataType, spec.LogicalAddress);
+                        }
+                        else
+                        {
+                            tag.DataTypeName = spec.DataType;
+                            tag.LogicalAddress = spec.LogicalAddress;
+                        }
+                        if (spec.ExternalAccessible.HasValue) tag.ExternalAccessible = spec.ExternalAccessible.Value;
+                        if (spec.ExternalVisible.HasValue) tag.ExternalVisible = spec.ExternalVisible.Value;
+                        if (spec.ExternalWritable.HasValue) tag.ExternalWritable = spec.ExternalWritable.Value;
+                        actual.Add(new PlcTagSpec
+                        {
+                            Name = tag.Name,
+                            DataType = tag.DataTypeName,
+                            LogicalAddress = tag.LogicalAddress,
+                            ExternalAccessible = tag.ExternalAccessible,
+                            ExternalVisible = tag.ExternalVisible,
+                            ExternalWritable = tag.ExternalWritable
+                        });
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        tag.DataTypeName = spec.DataType;
-                        tag.LogicalAddress = spec.LogicalAddress;
+                        errors.Add($"{spec.Name}: {ex.Message}");
+                        _logger?.LogError(ex, "Could not upsert PLC tag {TagName}", spec.Name);
+                        actual.Clear();
+                        break;
                     }
-                    tag.ExternalAccessible = spec.ExternalAccessible;
-                    tag.ExternalVisible = spec.ExternalVisible;
-                    tag.ExternalWritable = spec.ExternalWritable;
                 }
-            }
-            catch (Exception ex)
-            {
-                errors.Add(ex.Message);
-                foreach (var createdTag in createdTags.AsEnumerable().Reverse())
-                {
-                    try { createdTag.Delete(); }
-                    catch (Exception rollbackException) { _logger?.LogError(rollbackException, "Could not roll back PLC tag {TagName}", createdTag.Name); }
-                }
-                if (tableCreated)
-                {
-                    try { table.Delete(); }
-                    catch (Exception rollbackException) { _logger?.LogError(rollbackException, "Could not roll back PLC tag table {TableName}", tableName); }
-                }
-            }
 
-            var actual = errors.Count == 0
-                ? tags.Select(spec =>
+                return new PlcTagBatchResult
                 {
-                    PlcTag tag = table.Tags.Find(spec.Name);
-                    return new PlcTagSpec
-                    {
-                        Name = tag.Name,
-                        DataType = tag.DataTypeName,
-                        LogicalAddress = tag.LogicalAddress,
-                        ExternalAccessible = tag.ExternalAccessible,
-                        ExternalVisible = tag.ExternalVisible,
-                        ExternalWritable = tag.ExternalWritable
-                    };
-                }).ToList()
-                : new List<PlcTagSpec>();
-
-            return new PlcTagBatchResult
-            {
-                SoftwarePath = softwarePath,
-                TableName = tableName,
-                TableCreated = tableCreated && errors.Count == 0,
-                RequestedCount = tags.Count,
-                SucceededCount = actual.Count,
-                FailedCount = tags.Count - actual.Count,
-                Tags = actual,
-                Errors = errors
-            };
+                    SoftwarePath = softwarePath,
+                    TableName = tableName,
+                    TableCreated = tableCreated && errors.Count == 0,
+                    RequestedCount = tags.Count,
+                    SucceededCount = actual.Count,
+                    FailedCount = tags.Count - actual.Count,
+                    Tags = actual,
+                    Errors = errors
+                };
+            }, result => result.FailedCount == 0);
         }
 
         public IReadOnlyList<PlcDownloadTargetInfo> InspectPlcDownloadTargets(string softwarePath)
@@ -1400,7 +1389,7 @@ namespace TiaMcpServer.Siemens
 
         #region blocks/types
 
-        public PlcSourceGenerationResult GeneratePlcBlocksFromScl(string softwarePath, string sourceName, string sourcePath)
+        public PlcSourceGenerationResult GeneratePlcBlocksFromScl(string softwarePath, string sourceName, string sourcePath, bool overwrite = false)
         {
             if (string.IsNullOrWhiteSpace(sourceName))
             {
@@ -1417,24 +1406,41 @@ namespace TiaMcpServer.Siemens
                 ?? throw new InvalidOperationException($"PLC software not found at '{softwarePath}'.");
             var sources = plcSoftware.ExternalSourceGroup.ExternalSources;
 
-            if (sources.Find(sourceName) != null)
+            var previousSource = sources.Find(sourceName);
+            if (previousSource != null && !overwrite)
             {
-                throw new InvalidOperationException($"An external source named '{sourceName}' already exists.");
+                throw new InvalidOperationException($"An external source named '{sourceName}' already exists. Use another name or overwrite=true.");
+            }
+
+            var declared = SclDeclarations.Names(File.ReadAllText(fullSourcePath));
+            if (!overwrite && declared.Count > 0)
+            {
+                var blocks = new List<PlcBlock>();
+                var types = new List<PlcType>();
+                GetBlocksRecursive(plcSoftware.BlockGroup, blocks);
+                GetTypesRecursive(plcSoftware.TypeGroup, types);
+                var existing = new HashSet<string>(blocks.Select(b => b.Name).Concat(types.Select(t => t.Name)), StringComparer.OrdinalIgnoreCase);
+                var collisions = declared.Where(existing.Contains).ToList();
+                if (collisions.Count > 0)
+                    throw new InvalidOperationException($"The source would replace: {string.Join(", ", collisions)}. Use overwrite=true to replace them.");
             }
 
             _logger?.LogInformation("Importing SCL source {SourceName} from {SourcePath}...", sourceName, fullSourcePath);
-            var source = sources.CreateFromFile(sourceName, fullSourcePath);
-            var generated = source.GenerateBlocksFromSource(GenerateBlockOption.None);
-            var generatedNames = generated
-                .Select(item => item.GetAttribute("Name")?.ToString() ?? item.GetType().Name)
-                .ToList();
-
-            return new PlcSourceGenerationResult
+            // A failed generation must not leave the external source behind.
+            return InTransaction("Generate blocks from SCL", () =>
             {
-                SourceName = source.Name,
-                SourcePath = fullSourcePath,
-                GeneratedObjects = generatedNames
-            };
+                previousSource?.Delete();
+                var source = sources.CreateFromFile(sourceName, fullSourcePath);
+                var generated = source.GenerateBlocksFromSource(GenerateBlockOption.None);
+                var names = generated.Select(item => item.GetAttribute("Name")?.ToString() ?? item.GetType().Name).ToList();
+                return new PlcSourceGenerationResult
+                {
+                    SourceName = source.Name,
+                    SourcePath = fullSourcePath,
+                    GeneratedObjects = names,
+                    InconsistentObjects = generated.OfType<PlcBlock>().Where(block => !block.IsConsistent).Select(block => block.Name).ToList()
+                };
+            });
         }
 
         public bool DeletePlcExternalSource(string softwarePath, string sourceName)
@@ -1449,6 +1455,15 @@ namespace TiaMcpServer.Siemens
             var source = plcSoftware.ExternalSourceGroup.ExternalSources.Find(sourceName)
                 ?? throw new InvalidOperationException($"PLC external source '{sourceName}' was not found in '{softwarePath}'.");
             source.Delete();
+            return true;
+        }
+
+        public bool DeletePlcTagTable(string softwarePath, string tableName)
+        {
+            var plc = GetPlcSoftware(softwarePath) ?? throw new InvalidOperationException($"PLC software not found at '{softwarePath}'.");
+            var table = plc.TagTableGroup.TagTables.Find(tableName)
+                ?? throw new InvalidOperationException($"PLC tag table '{tableName}' was not found in '{softwarePath}'.");
+            table.Delete();
             return true;
         }
 
@@ -1496,7 +1511,8 @@ namespace TiaMcpServer.Siemens
                     if (group != null)
                     {
                         // Single-object lookups are literal: TIA names may contain regex metacharacters.
-                        return ExactName.Find<PlcBlock>(group.Blocks, name, candidate => candidate.Name);
+                        return ExactName.Find<PlcBlock>(group.Blocks, name, candidate => candidate.Name)
+                            ?? (blockPath.Contains("/") ? null : UniqueInSubgroups(softwarePath, name, GetBlocks(softwarePath), b => b.Name, ModelContextProtocol.Helper.PathOf));
                     }
                 }
             }
@@ -1527,12 +1543,23 @@ namespace TiaMcpServer.Siemens
                     if (group != null)
                     {
                         // Single-object lookups are literal: TIA names may contain regex metacharacters.
-                        return ExactName.Find<PlcType>(group.Types, name, candidate => candidate.Name);
+                        return ExactName.Find<PlcType>(group.Types, name, candidate => candidate.Name)
+                            ?? (typePath.Contains("/") ? null : UniqueInSubgroups(softwarePath, name, GetTypes(softwarePath), t => t.Name, ModelContextProtocol.Helper.PathOf));
                     }
                 }
             }
 
             return null;
+        }
+
+        private static T? UniqueInSubgroups<T>(string softwarePath, string name, List<T> all, Func<T, string> nameOf, Func<T, string> pathOf)
+            where T : class
+        {
+            var matches = all.Where(item => nameOf(item).Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count > 1)
+                throw new PortalException(PortalErrorCode.InvalidParams,
+                    $"'{name}' exists in several groups of '{softwarePath}': {string.Join(", ", matches.Select(pathOf))}. Use the full path.");
+            return matches.Count == 1 ? matches[0] : null;
         }
 
         public string GetBlockPath(PlcBlock block)
@@ -1560,27 +1587,18 @@ namespace TiaMcpServer.Siemens
                 return [];
             }
 
+            var plcSoftware = GetSoftwareContainer(softwarePath)?.Software as PlcSoftware
+                ?? throw new PortalException(PortalErrorCode.NotFound, $"PLC software '{softwarePath}' not found. Use GetProjectTree to see the paths.");
+            CheckPattern(regexName);
+
             var list = new List<PlcBlock>();
-
-            try
-            {
-                var softwareContainer = GetSoftwareContainer(softwarePath);
-                if (softwareContainer?.Software is PlcSoftware plcSoftware)
-                {
-                    var group = plcSoftware?.BlockGroup;
-
-                    if (group != null)
-                    {
-                        GetBlocksRecursive(group, list, regexName);
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                // Console.WriteLine($"Error getting blocks: {ex.Message}");
-            }
-
+            GetBlocksRecursive(plcSoftware.BlockGroup, list, regexName);
             return list;
+        }
+
+        private static void CheckPattern(string regexName)
+        {
+            if (!string.IsNullOrEmpty(regexName)) _ = new Regex(regexName, RegexOptions.IgnoreCase);
         }
 
         public PlcBlockGroup? GetBlockRootGroup(string softwarePath)
@@ -1617,26 +1635,12 @@ namespace TiaMcpServer.Siemens
                 return [];
             }
 
+            var plcSoftware = GetSoftwareContainer(softwarePath)?.Software as PlcSoftware
+                ?? throw new PortalException(PortalErrorCode.NotFound, $"PLC software '{softwarePath}' not found. Use GetProjectTree to see the paths.");
+            CheckPattern(regexName);
+
             var list = new List<PlcType>();
-
-            try
-            {
-                var softwareContainer = GetSoftwareContainer(softwarePath);
-                if (softwareContainer?.Software is PlcSoftware plcSoftware)
-                {
-                    var group = plcSoftware?.TypeGroup;
-
-                    if (group != null)
-                    {
-                        GetTypesRecursive(group, list, regexName);
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                // Console.WriteLine($"Error getting user defined types: {ex.Message}");
-            }
-
+            GetTypesRecursive(plcSoftware.TypeGroup, list, regexName);
             return list;
         }
 
@@ -1679,12 +1683,7 @@ namespace TiaMcpServer.Siemens
                     throw new PortalException(PortalErrorCode.InvalidState, "Block is inconsistent; TIA Portal does not export inconsistent blocks.");
                 }
 
-                if (File.Exists(exportPath))
-                {
-                    File.Delete(exportPath);
-                }
-
-                block.Export(new FileInfo(exportPath), ExportOptions.None);
+                SafeExport.Replace(exportPath, file => block.Export(file, ExportOptions.None));
 
                 return block;
             }
@@ -1741,12 +1740,7 @@ namespace TiaMcpServer.Siemens
                     exportPath = Path.Combine(exportPath, $"{type.Name}.xml");
                 }
 
-                if (File.Exists(exportPath))
-                {
-                    File.Delete(exportPath);
-                }
-
-                type.Export(new FileInfo(exportPath), ExportOptions.None);
+                SafeExport.Replace(exportPath, file => type.Export(file, ExportOptions.None));
 
                 return type;
             }
@@ -1772,93 +1766,55 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
-            var softwareContainer = GetSoftwareContainer(softwarePath);
-            if (softwareContainer?.Software is PlcSoftware plcSoftware)
+            var group = RequireBlockGroup(softwarePath, groupPath);
+            var file = RequireFile(importPath);
+            try
             {
-                var blockGroup = plcSoftware?.BlockGroup;
-
-                if (blockGroup != null)
-                {
-
-                    var group = GetPlcBlockGroupByPath(softwarePath, groupPath);
-                    if (group == null)
-                    {
-                        return false;
-                    }
-
-                    try
-                    {
-                        // Correct the argument type by using FileInfo instead of FileStream  
-                        var fileInfo = new FileInfo(importPath);
-                        if (fileInfo.Exists)
-                        {
-                            var list = group.Blocks.Import(fileInfo, ImportOptions.Override);
-                            if (list != null && list.Count > 0)
-                            {
-                                return true;
-                            }
-                        }
-
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger?.LogError(ex, "Failed to import PLC block from {ImportPath} into {SoftwarePath}/{GroupPath}", importPath, softwarePath, groupPath);
-                        throw new InvalidOperationException($"TIA Portal rejected PLC block import '{importPath}': {ex.Message}", ex);
-                    }
-                }
+                return group.Blocks.Import(file, ImportOptions.Override)?.Count > 0;
             }
-
-            return false;
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Failed to import PLC block from {ImportPath} into {SoftwarePath}/{GroupPath}", importPath, softwarePath, groupPath);
+                throw new InvalidOperationException($"TIA Portal rejected PLC block import '{importPath}': {ex.Message}", ex);
+            }
         }
 
         public bool ImportType(string softwarePath, string groupPath, string importPath)
         {
             _logger?.LogInformation($"Importing type from path: {importPath}");
 
-            var success = false;
-
             if (IsProjectNull())
             {
-                return success;
+                return false;
             }
 
-            var softwareContainer = GetSoftwareContainer(softwarePath);
-            if (softwareContainer?.Software is PlcSoftware plcSoftware)
+            var group = GetPlcTypeGroupByPath(softwarePath, groupPath)
+                ?? throw new InvalidOperationException($"Type group '{groupPath}' not found in PLC '{softwarePath}'.");
+            var file = RequireFile(importPath);
+            try
             {
-                var typeGroup = plcSoftware?.TypeGroup;
-
-                if (typeGroup != null)
-                {
-                    var group = GetPlcTypeGroupByPath(softwarePath, groupPath);
-                    if (group == null)
-                    {
-                        return false;
-                    }
-
-                    try
-                    {
-                        // Correct the argument type by using FileInfo instead of FileStream  
-                        var fileInfo = new FileInfo(importPath);
-                        if (fileInfo.Exists)
-                        {
-                            var list = group.Types.Import(fileInfo, ImportOptions.Override);
-                            if (list != null && list.Count > 0)
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        return false;
-                    }
-                }
+                return group.Types.Import(file, ImportOptions.Override)?.Count > 0;
             }
-
-            return success;
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Failed to import PLC type from {ImportPath} into {SoftwarePath}/{GroupPath}", importPath, softwarePath, groupPath);
+                throw new InvalidOperationException($"TIA Portal rejected PLC type import '{importPath}': {ex.Message}", ex);
+            }
         }
 
-        public IEnumerable<PlcBlock>? ExportBlocks(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
+        private PlcBlockGroup RequireBlockGroup(string softwarePath, string groupPath)
+        {
+            return GetPlcBlockGroupByPath(softwarePath, groupPath)
+                ?? throw new InvalidOperationException($"Block group '{groupPath}' not found in PLC '{softwarePath}'.");
+        }
+
+        private static FileInfo RequireFile(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? file : throw new FileNotFoundException($"Import file not found: {path}");
+        }
+
+        public BulkExport<PlcBlock>? ExportBlocks(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
         {
             _logger?.LogInformation("Exporting blocks...");
 
@@ -1867,120 +1823,35 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            var exportList = new List<PlcBlock>();
-            var failures = new List<string>();
-            
-            PlcBlock[] list;
-
-            try
+            var list = GetBlocks(softwarePath, regexName);
+            var result = new BulkExport<PlcBlock> { Total = list.Count };
+            foreach (var block in list)
             {
-                list = GetBlocks(softwarePath, regexName).ToArray();
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Failed to retrieve block list for {SoftwarePath}", softwarePath);
-                return exportList;
-            }
-
-            for (int k = 0; k < list.Count(); k++)
-            {
-                var block = list[k];
-
-                _logger?.LogDebug($"- Exporting block {k}/{list.Count()} : {block.Name}");
-
-                string path;
-                if (preservePath)
-                {
-                    var groupPath = "";
-                    if (block.Parent is PlcBlockGroup parentGroup)
-                    {
-                        groupPath = GetPlcBlockGroupPath(parentGroup);
-                    }
-                    path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{block.Name}.xml");
-                }
-                else
-                {
-                    path = Path.Combine(exportPath, $"{block.Name}.xml");
-                }
-
+                var name = block.Name;
                 try
                 {
                     if (!block.IsConsistent)
                     {
-                        _logger?.LogWarning("Skipping inconsistent block {Name}", block.Name);
-
+                        result.Inconsistent.Add(block);
                         continue;
                     }
 
-                    var dir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    {
-                        Directory.CreateDirectory(dir);
-                    }
-
-                    if (File.Exists(path))
-                    {
-                        try { File.Delete(path); }
-                        catch (Exception ioEx)
-                        {
-                            failures.Add($"{block.Name}: cannot delete existing file ({ioEx.Message})");
-                            _logger?.LogError(ioEx, "Delete failed for {File}", path);
-
-                            continue;
-                        }
-                    }
-
-                    try
-                    {
-                        block.Export(new FileInfo(path), ExportOptions.None);
-                    }
-                    catch (LicenseNotFoundException licEx)
-                    {
-                        failures.Add($"{block.Name}: license not found ({licEx.Message})");
-                        _logger?.LogError(licEx, "License issue exporting {Block}", block.Name);
-
-                        continue;
-                    }
-                    catch (EngineeringTargetInvocationException engEx)
-                    {
-                        failures.Add($"{block.Name}: target invocation failed ({engEx.Message})");
-                        _logger?.LogError(engEx, "TargetInvocationException exporting {Block}", block.Name);
-
-                        continue;
-                    }
-                    catch (Exception ex)
-                    {
-                        failures.Add($"{block.Name}: export failed ({ex.Message})");
-                        _logger?.LogError(ex, "Export failed for {Block}", block.Name);
-
-                        continue;
-                    }
-
-                    exportList.Add(block);
+                    var groupPath = preservePath && block.Parent is PlcBlockGroup parent ? GetPlcBlockGroupPath(parent) : "";
+                    var path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{name}.xml");
+                    SafeExport.Replace(path, file => block.Export(file, ExportOptions.None));
+                    result.Add(block);
                 }
                 catch (Exception ex)
                 {
-                    // Catch only truly unexpected wrapper-level errors
-                    failures.Add($"{block.Name}: unexpected exception ({ex.Message})");
-                    _logger?.LogError(ex, "Unexpected error at block {Block}", block.Name);
-                    // continue with next block
+                    result.AddError(name, ex);
+                    _logger?.LogError(ex, "Export failed for {Block}", name);
                 }
             }
 
-            if (failures.Count > 0)
-            {
-                _logger?.LogWarning($"ExportBlocks completed with {failures.Count} failures out of {list.Count()}. First failure: {failures[0]}");
-                // Optionally: _logger?.LogDebug("All failures: {Failures}", string.Join("; ", failures));
-            }
-            else
-            {
-                _logger?.LogInformation($"ExportBlocks completed successfully. Exported {exportList.Count} blocks.");
-            }
-
-            return exportList;
+            return result;
         }
 
-        public IEnumerable<PlcType>? ExportTypes(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
+        public BulkExport<PlcType>? ExportTypes(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
         {
             _logger?.LogInformation("Exporting types...");
 
@@ -1989,102 +1860,34 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            var exportList = new List<PlcType>();
-            var failures = new List<string>();
-
-            PlcType[] list;
-
-            try
+            var list = GetTypes(softwarePath, regexName);
+            var result = new BulkExport<PlcType> { Total = list.Count };
+            foreach (var type in list)
             {
-                list = GetTypes(softwarePath, regexName).ToArray();
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Failed to retrieve type list for {SoftwarePath}", softwarePath);
-                return exportList;
-            }
-
-            for (int i = 0; i < list.Count(); i++)
-            {
-                var type = list[i];
-
-                _logger?.LogDebug("- Exporting type {Index}/{Total} : {Name}", i, list.Count(), type.Name);
-
-                string path;
-                if (preservePath)
-                {
-                    var groupPath = "";
-                    if (type.Parent is PlcTypeGroup parentGroup)
-                    {
-                        groupPath = GetPlcTypeGroupPath(parentGroup);
-                    }
-                    path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{type.Name}.xml");
-                }
-                else
-                {
-                    path = Path.Combine(exportPath, $"{type.Name}.xml");
-                }
-
+                var name = type.Name;
                 try
                 {
                     if (!type.IsConsistent)
                     {
-                        _logger?.LogWarning("Skipping inconsistent type {Name}", type.Name);
+                        result.Inconsistent.Add(type);
                         continue;
                     }
 
-                    var dir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    {
-                        Directory.CreateDirectory(dir);
-                    }
-
-                    if (File.Exists(path))
-                    {
-                        try
-                        {
-                            File.Delete(path);
-                        }
-                        catch (Exception ioEx)
-                        {
-                            failures.Add($"{type.Name}: cannot delete existing file ({ioEx.Message})");
-                            _logger?.LogError(ioEx, "Delete failed for {File}", path);
-                            continue;
-                        }
-                    }
-
-                    try
-                    {
-                        type.Export(new FileInfo(path), ExportOptions.None);
-                    }
-                    catch (Exception ex)
-                    {
-                        failures.Add($"{type.Name}: export failed ({ex.Message})");
-                        _logger?.LogError(ex, "Export failed for type {Type}", type.Name);
-                        continue;
-                    }
-
-                    exportList.Add(type);
+                    var groupPath = preservePath && type.Parent is PlcTypeGroup parent ? GetPlcTypeGroupPath(parent) : "";
+                    var path = Path.Combine(exportPath, groupPath.Replace('/', '\\'), $"{name}.xml");
+                    SafeExport.Replace(path, file => type.Export(file, ExportOptions.None));
+                    result.Add(type);
                 }
                 catch (Exception ex)
                 {
-                    failures.Add($"{type.Name}: unexpected exception ({ex.Message})");
-                    _logger?.LogError(ex, "Unexpected error at type {Type}", type.Name);
+                    result.AddError(name, ex);
+                    _logger?.LogError(ex, "Export failed for type {Type}", name);
                 }
             }
 
-            if (failures.Count > 0)
-            {
-                _logger?.LogWarning($"ExportTypes completed with {failures.Count} failures out of {list.Count()}. First failure: {failures[0]}");
-            }
-            else
-            {
-                _logger?.LogInformation($"ExportTypes completed successfully. Exported {exportList.Count} types.");
-            }
-
-            return exportList;
+            return result;
         }
-        
+
 
         public bool ExportAsDocuments(string softwarePath, string blockPath, string exportPath, bool preservePath = false)
         {
@@ -2136,19 +1939,9 @@ namespace TiaMcpServer.Siemens
 
                         try
                         {
-                            // delete files s7dcl/s7res if already exists
-                            var blockFiles7dclPath = Path.Combine(exportPath, $"{blockName}.s7dcl");
-                            if (File.Exists(blockFiles7dclPath))
-                            {
-                                File.Delete(blockFiles7dclPath);
-                            }
-                            var blockFiles7resPath = Path.Combine(exportPath, $"{blockName}.s7res");
-                            if (File.Exists(blockFiles7resPath))
-                            {
-                                File.Delete(blockFiles7resPath);
-                            }
-
-                            var result = group?.Blocks.Find(blockName)?.ExportAsDocuments(new DirectoryInfo(exportPath), blockName);
+                            var block = group?.Blocks.Find(blockName);
+                            var result = block == null ? null
+                                : SafeExport.ReplaceInDirectory(exportPath, directory => block.ExportAsDocuments(directory, blockName));
 
                             if (result != null && result.State == DocumentResultState.Success)
                             {
@@ -2186,7 +1979,7 @@ namespace TiaMcpServer.Siemens
         }
 
         // TIA portal crashes when exporting blocks as documents, :-(
-        public IEnumerable<PlcBlock>? ExportBlocksAsDocuments(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
+        public BulkExport<PlcBlock>? ExportBlocksAsDocuments(string softwarePath, string exportPath, string regexName = "", bool preservePath = false)
         {
             _logger?.LogInformation("Exporting blocks as documents...");
 
@@ -2201,30 +1994,20 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            var exportList = new List<PlcBlock>();
-            var failures = new List<string>();
+            var list = GetBlocks(softwarePath, regexName);
+            var exportList = new BulkExport<PlcBlock> { Total = list.Count };
+            var failures = exportList.Failures;
 
-            PlcBlock[] list;
-            try
-            {
-                list = GetBlocks(softwarePath, regexName).ToArray();
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, $"Failed to retrieve block list for {softwarePath}");
-                return exportList;
-            }
-
-            for (int i = 0; i < list.Count(); i++)
+            for (int i = 0; i < list.Count; i++)
             {
                 var block = list[i];
 
-                _logger?.LogDebug($"- Exporting block as document {i}/{list.Count()} : {block.Name}");
+                _logger?.LogDebug($"- Exporting block as document {i}/{list.Count} : {block.Name}");
 
                 // Skip inconsistent blocks (TIA generally won’t export them)
                 if (!block.IsConsistent)
                 {
-                    _logger?.LogWarning($"Skipping inconsistent block {block.Name}");
+                    exportList.Inconsistent.Add(block);
                     continue;
                 }
 
@@ -2253,33 +2036,12 @@ namespace TiaMcpServer.Siemens
                     continue;
                 }
 
-                var fileDcl = Path.Combine(targetDir, $"{block.Name}.s7dcl");
-                var fileRes = Path.Combine(targetDir, $"{block.Name}.s7res");
-
-                // Clean previous artifacts
-                foreach (var f in new[] { fileDcl, fileRes })
-                {
-                    try
-                    {
-                        if (File.Exists(f))
-                        {
-                            File.Delete(f);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        failures.Add($"{block.Name}: cannot delete existing '{Path.GetFileName(f)}' ({ex.Message})");
-                        _logger?.LogError(ex, $"Failed deleting existing file {f}");
-                        // Continue anyway; export might overwrite.
-                    }
-                }
-
                 try
                 {
                     DocumentExportResult? result = null;
                     try
                     {
-                        result = block.ExportAsDocuments(new DirectoryInfo(targetDir), block.Name);
+                        result = SafeExport.ReplaceInDirectory(targetDir, directory => block.ExportAsDocuments(directory, block.Name));
                     }
                     catch (EngineeringNotSupportedException ex)
                     {
@@ -2324,7 +2086,7 @@ namespace TiaMcpServer.Siemens
 
             if (failures.Count > 0)
             {
-                _logger?.LogWarning($"ExportBlocksAsDocuments completed with {failures.Count} failures out of {list.Count()}. First failure: {failures[0]}");
+                _logger?.LogWarning($"ExportBlocksAsDocuments completed with {failures.Count} failures out of {list.Count}. First failure: {failures[0]}");
                 // Optional verbose list:
                 // _logger?.LogDebug("All failures: {Failures}", string.Join("; ", failures));
             }
@@ -2345,51 +2107,14 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
-            if (Engineering.TiaMajorVersion < TiaPortalVersion.Major)
-            {
-                _logger?.LogWarning("ImportFromDocuments is only supported on TIA Portal V21");
-                return false;
-            }
-
-            try
-            {
-                var softwareContainer = GetSoftwareContainer(softwarePath);
-                if (softwareContainer?.Software is PlcSoftware plcSoftware)
-                {
-                    var group = GetPlcBlockGroupByPath(softwarePath, groupPath);
-                    var dir = new DirectoryInfo(importPath);
-                    if (!dir.Exists)
-                    {
-                        _logger?.LogWarning($"Import directory does not exist: {importPath}");
-                        return false;
-                    }
-
-                    DocumentImportResult? result = null;
-                    try
-                    {
-                        result = (group != null)
-                            ? group.Blocks.ImportFromDocuments(dir, fileNameWithoutExtension, option)
-                            : plcSoftware.BlockGroup.Blocks.ImportFromDocuments(dir, fileNameWithoutExtension, option);
-                    }
-                    catch (EngineeringNotSupportedException ex)
-                    {
-                        throw new PortalException(PortalErrorCode.ExportFailed, $"EngineeringNotSupportedException at file '{fileNameWithoutExtension}'. {ex.Message}", null, ex);
-                    }
-
-                    if (result != null && result.State == DocumentResultState.Success)
-                    {
-                        return true;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Error importing block from documents");
-            }
-            return false;
+            var group = RequireDocumentImport(softwarePath, groupPath, importPath);
+            var result = group.Blocks.ImportFromDocuments(new DirectoryInfo(importPath), fileNameWithoutExtension, option);
+            if (result?.State != DocumentResultState.Success)
+                throw new InvalidOperationException($"TIA Portal did not import '{fileNameWithoutExtension}': {result?.State.ToString() ?? "no result"}.");
+            return true;
         }
 
-        public IEnumerable<PlcBlock>? ImportBlocksFromDocuments(string softwarePath, string groupPath, string importPath, string regexName, ImportDocumentOptions option, bool preservePath = false)
+        public BulkExport<PlcBlock>? ImportBlocksFromDocuments(string softwarePath, string groupPath, string importPath, string regexName, ImportDocumentOptions option, bool preservePath = false)
         {
             _logger?.LogInformation($"Importing blocks from documents in {importPath} with regex '{regexName}'");
 
@@ -2398,75 +2123,42 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            if (Engineering.TiaMajorVersion < TiaPortalVersion.Major)
-            {
-                _logger?.LogWarning("ImportBlocksFromDocuments is only supported on TIA Portal V21");
-                return null;
-            }
+            var group = RequireDocumentImport(softwarePath, groupPath, importPath);
+            var directory = new DirectoryInfo(importPath);
+            var pattern = string.IsNullOrWhiteSpace(regexName) ? null : new Regex(regexName);
+            var imported = new BulkExport<PlcBlock>();
 
-            var imported = new List<PlcBlock>();
-
-            try
+            // .s7dcl is the primary file; .s7res is optional.
+            foreach (var file in directory.GetFiles("*.s7dcl", SearchOption.TopDirectoryOnly))
             {
-                var softwareContainer = GetSoftwareContainer(softwarePath);
-                if (softwareContainer?.Software is PlcSoftware plcSoftware)
+                var name = Path.GetFileNameWithoutExtension(file.Name);
+                if (pattern != null && !pattern.IsMatch(name)) continue;
+                imported.Total++;
+                try
                 {
-                    var group = GetPlcBlockGroupByPath(softwarePath, groupPath);
-                    var dir = new DirectoryInfo(importPath);
-                    if (!dir.Exists)
-                    {
-                        _logger?.LogWarning($"Import directory does not exist: {importPath}");
-                        return imported;
-                    }
-
-                    var rx = string.IsNullOrWhiteSpace(regexName)
-                        ? null
-                        : new Regex(regexName, RegexOptions.Compiled);
-
-                    // Consider .s7dcl as the primary index; .s7res is optional supplemental
-                    var files = dir.GetFiles("*.s7dcl", SearchOption.TopDirectoryOnly);
-                    foreach (var file in files)
-                    {
-                        var name = Path.GetFileNameWithoutExtension(file.Name);
-                        if (rx != null && !rx.IsMatch(name))
-                        {
-                            continue;
-                        }
-
-                        try
-                        {
-                            var result = (group != null)
-                                ? group.Blocks.ImportFromDocuments(dir, name, option)
-                                : plcSoftware.BlockGroup.Blocks.ImportFromDocuments(dir, name, option);
-
-                            if (result != null && result.State == DocumentResultState.Success && result.ImportedPlcBlocks != null)
-                            {
-                                foreach (var blk in result.ImportedPlcBlocks)
-                                {
-                                    if (blk != null)
-                                    {
-                                        imported.Add(blk);
-                                    }
-                                }
-                            }
-                        }
-                        catch (EngineeringNotSupportedException)
-                        {
-                            // mixed languages etc.; skip but continue batch
-                        }
-                        catch (Exception)
-                        {
-                            // skip problematic item, continue
-                        }
-                    }
+                    var result = group.Blocks.ImportFromDocuments(directory, name, option);
+                    if (result?.State == DocumentResultState.Success && result.ImportedPlcBlocks != null)
+                        imported.AddRange(result.ImportedPlcBlocks.Where(block => block != null));
+                    else
+                        imported.Failures.Add($"{name}: {result?.State.ToString() ?? "no result"}");
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Error importing blocks from documents");
+                catch (Exception ex)
+                {
+                    imported.Failures.Add($"{name}: {ex.Message}");
+                    _logger?.LogError(ex, "Import from documents failed for {Name}", name);
+                }
             }
 
             return imported;
+        }
+
+        private PlcBlockGroup RequireDocumentImport(string softwarePath, string groupPath, string importPath)
+        {
+            if (Engineering.TiaMajorVersion < TiaPortalVersion.Major)
+                throw new NotSupportedException("Import from documents requires TIA Portal V21.");
+            if (!Directory.Exists(importPath))
+                throw new DirectoryNotFoundException($"Import directory does not exist: {importPath}");
+            return RequireBlockGroup(softwarePath, groupPath);
         }
 
         #endregion
@@ -2943,270 +2635,9 @@ namespace TiaMcpServer.Siemens
 
         internal Software? ResolveSoftware(string softwarePath) => GetSoftwareContainer(softwarePath)?.Software;
 
-        private SoftwareContainer? GetSoftwareContainer(string softwarePath)
-        {
-            if (_project == null)
-            {
-                return null;
-            }
-
-            string[] pathSegments = softwarePath.Split('/');
-            int index = 0;
-
-            if (index >= pathSegments.Length)
-                return null;
-
-            string segment = pathSegments[index];
-            SoftwareContainer? softwareContainer = null;
-
-            // in Devices
-            if (_project.Devices != null)
-            {
-                softwareContainer = GetSoftwareContainerInDevices(_project.Devices, pathSegments, index);
-                if (softwareContainer != null)
-                {
-                    return softwareContainer;
-                }
-            }
-
-            // in Groups
-            if (_project.DeviceGroups != null)
-            {
-                softwareContainer = GetSoftwareContainerInGroups(_project.DeviceGroups, pathSegments, index);
-                if (softwareContainer != null)
-                {
-                    return softwareContainer;
-                }
-            }
-
-            return null;
-        }
-
-        private SoftwareContainer? GetSoftwareContainerInDevices(DeviceComposition devices, string[] pathSegments, int index)
-        {
-
-            if (index >= pathSegments.Length)
-                return null;
-
-            string segment = pathSegments[index];
-            string nextSegment = index + 1 < pathSegments.Length ? pathSegments[index + 1] : string.Empty;
-
-            if (devices != null)
-            {
-                SoftwareContainer? softwareContainer = null;
-                Device? device = null;
-                DeviceItem? deviceItem = null;
-
-                // a pc based plc has a Device.Name = 'PC-System_1' or something like that, which is visible in the TIA-Portal IDE
-                // use segment to find device
-                device = devices.FirstOrDefault(d => d.Name.Equals(segment, StringComparison.OrdinalIgnoreCase));
-                if (device != null)
-                {
-                    // then use next segment to find device item
-                    deviceItem = device.DeviceItems.FirstOrDefault(di => di.Name.Equals(nextSegment, StringComparison.OrdinalIgnoreCase));
-                    // but here we use next segment to find device item
-                    softwareContainer = GetSoftwareContainerInDeviceItem(deviceItem, pathSegments, index + 1);
-                    if (softwareContainer != null)
-                    {
-                        return softwareContainer;
-                    }
-                }
-
-                // a hardware plc has a Device.Name = 'S7-1500/ET200MP-Station_1' or something like that, which is not visible in the TIA-Portal IDE
-                // ignored segment for Device.Name and use it for DeviceItem.Name
-                deviceItem = devices
-                    .SelectMany(d => d.DeviceItems)
-                    .FirstOrDefault(di => di.Name.Equals(segment, StringComparison.OrdinalIgnoreCase));
-                if (deviceItem != null)
-                {
-                    return GetSoftwareContainerInDeviceItem(deviceItem, pathSegments, index);
-                }
-
-            }
-
-            return null;
-        }
-
-        private SoftwareContainer? GetSoftwareContainerInGroups(DeviceUserGroupComposition groups, string[] pathSegments, int index)
-        {
-            if (index >= pathSegments.Length)
-                return null;
-
-            string segment = pathSegments[index];
-            SoftwareContainer? softwareContainer = null;
-
-            if (groups != null)
-            {
-                var group = groups.FirstOrDefault(g => g.Name.Equals(segment));
-                if (group != null)
-                {
-                    // when segment matched
-                    softwareContainer = GetSoftwareContainerInDevices(group.Devices, pathSegments, index + 1);
-                    if (softwareContainer != null)
-                    {
-                        return softwareContainer;
-                    }
-
-                    return GetSoftwareContainerInGroups(group.Groups, pathSegments, index + 1);
-                }
-            }
-
-            return null;
-        }
-
-        private SoftwareContainer? GetSoftwareContainerInDeviceItem(DeviceItem deviceItem, string[] pathSegments, int index)
-        {
-            if (deviceItem != null)
-            {
-                if (index < pathSegments.Length - 1)
-                {
-                    string childName = pathSegments[index + 1];
-                    var child = deviceItem.DeviceItems.SingleOrDefault(i => i.Name.Equals(childName, StringComparison.OrdinalIgnoreCase))
-                        ?? deviceItem.Items.SingleOrDefault(i => i.Name.Equals(childName, StringComparison.OrdinalIgnoreCase));
-                    return child == null ? null : GetSoftwareContainerInDeviceItem(child, pathSegments, index + 1);
-                }
-                if (index == pathSegments.Length - 1)
-                {
-                    // get from DeviceItem
-                    var softwareContainer = deviceItem.GetService<SoftwareContainer>();
-                    if (softwareContainer != null)
-                    {
-                        return softwareContainer;
-                    }
-                }
-            }
-
-            return null;
-        }
-
         #endregion
 
         #region Get...ByPath
-
-        private Device? GetDeviceByPath(string devicePath)
-        {
-            if (_project?.Devices == null || string.IsNullOrWhiteSpace(devicePath))
-                return null;
-
-            var pathSegments = devicePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-            if (pathSegments.Length == 0)
-            {
-                return null;
-            }
-
-            // Try top-level device first
-            if (pathSegments.Length == 1)
-            {
-                return _project.Devices.FirstOrDefault(d => d.Name.Equals(pathSegments[0], StringComparison.OrdinalIgnoreCase));
-            }
-
-            // Traverse device groups
-            DeviceUserGroupComposition? groups = _project.DeviceGroups;
-            DeviceUserGroup? group = groups?.FirstOrDefault(g => g.Name.Equals(pathSegments[0], StringComparison.OrdinalIgnoreCase));
-
-            if (group == null)
-            {
-                return null;
-            }
-
-            for (int i = 1; i < pathSegments.Length; i++)
-            {
-                // Try to find device in current group
-                var device = group.Devices.FirstOrDefault(d => d.Name.Equals(pathSegments[i], StringComparison.OrdinalIgnoreCase));
-                if (device != null)
-                {
-                    return device;
-                }
-
-                // Try to find subgroup
-                group = group.Groups.FirstOrDefault(g => g.Name.Equals(pathSegments[i], StringComparison.OrdinalIgnoreCase));
-                if (group == null)
-                {
-                    break;
-                }
-            }
-
-            return null;
-        }
-
-        private DeviceItem? GetDeviceItemByPath(string deviceItemPath)
-        {
-            if (_project == null || _project.Devices == null)
-            {
-                return null;
-            }
-
-            // Split the device path by '/' to get each device name  
-            var pathSegments = deviceItemPath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-
-            DeviceItem? deviceItem = null;
-
-            // initial devices and groups
-            var devices = _project.Devices;
-            var groups = _project.DeviceGroups;
-
-            for (int index = 0; index < pathSegments.Length; index++)
-            {
-                deviceItem = GetDeviceItemFromDevice(pathSegments, devices, index);
-
-                if (deviceItem == null)
-                {
-                    // search in groups
-                    var group = groups?.FirstOrDefault(g => g.Name.Equals(pathSegments[index], StringComparison.OrdinalIgnoreCase));
-                    if (group != null)
-                    {
-                        devices = group.Devices;
-                        if (devices != null)
-                        {
-                            deviceItem = GetDeviceItemFromDevice(pathSegments, devices, index + 1);
-                        }
-
-                        if (deviceItem != null)
-                        {
-                            return deviceItem;
-                        }
-
-                        // not found, but on the path
-                        groups = group.Groups;
-                        devices = group.Devices;
-                    }
-                }
-                else
-                {
-                    return deviceItem;
-                }
-            }
-
-            return deviceItem;
-        }
-
-        private static DeviceItem? GetDeviceItemFromDevice(string[] pathSegments, DeviceComposition? devices, int index)
-        {
-            string segment = pathSegments[index];
-            string nextSegment = index + 1 < pathSegments.Length ? pathSegments[index + 1] : string.Empty;
-
-            DeviceItem? deviceItem = null;
-
-            // a pc based plc has a Device.Name = 'PC-System_1' or something like that, which is visible in the TIA-Portal IDE
-            // use segment to find device
-            var device = devices.FirstOrDefault(d => d.Name.Equals(segment, StringComparison.OrdinalIgnoreCase));
-            if (device != null)
-            {
-                // then use next segment to find device item
-                deviceItem = device.DeviceItems.FirstOrDefault(di => di.Name.Equals(nextSegment, StringComparison.OrdinalIgnoreCase));
-
-            }
-
-            // a hardware plc has a Device.Name = 'S7-1500/ET200MP-Station_1' or something like that, which is not visible in the TIA-Portal IDE
-            if (device == null)
-            {
-                deviceItem = devices
-                .SelectMany(d => d.DeviceItems)
-                .FirstOrDefault(di => di.Name.Equals(segment, StringComparison.OrdinalIgnoreCase));
-            }
-
-            return deviceItem;
-        }
 
         private PlcBlockGroup? GetPlcBlockGroupByPath(string softwarePath, string groupPath)
         {
@@ -3225,9 +2656,13 @@ namespace TiaMcpServer.Siemens
 
 
                 // Split the path by '/' to get each group name
-                var groupNames = groupPath.Split(['/'], StringSplitOptions.RemoveEmptyEntries);
-
+                var groupNames = groupPath.Split(['/'], StringSplitOptions.RemoveEmptyEntries).ToList();
                 PlcBlockGroup? currentGroup = plcSoftware.BlockGroup;
+
+                // Accept the root folder as it appears in exported paths.
+                if (groupNames.Count > 0 && groupNames[0].Equals(currentGroup.Name, StringComparison.OrdinalIgnoreCase) &&
+                    !currentGroup.Groups.Any(g => g.Name.Equals(groupNames[0], StringComparison.OrdinalIgnoreCase)))
+                    groupNames.RemoveAt(0);
 
                 foreach (var groupName in groupNames)
                 {
@@ -3260,9 +2695,12 @@ namespace TiaMcpServer.Siemens
                     return null;
                 }
 
-                var groupNames = groupPath.Split(['/'], StringSplitOptions.RemoveEmptyEntries);
-
+                var groupNames = groupPath.Split(['/'], StringSplitOptions.RemoveEmptyEntries).ToList();
                 PlcTypeGroup? currentGroup = plcSoftware.TypeGroup;
+
+                if (groupNames.Count > 0 && groupNames[0].Equals(currentGroup.Name, StringComparison.OrdinalIgnoreCase) &&
+                    !currentGroup.Groups.Any(g => g.Name.Equals(groupNames[0], StringComparison.OrdinalIgnoreCase)))
+                    groupNames.RemoveAt(0);
 
                 foreach (var groupName in groupNames)
                 {

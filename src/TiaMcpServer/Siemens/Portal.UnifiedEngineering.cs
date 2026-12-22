@@ -41,6 +41,8 @@ namespace TiaMcpServer.Siemens
             if (!apply) return new { screenName, items, bindings, changed = false };
             RequireHardwareProject(expectedProjectPath);
             if (hmi.Screens.Find(screenName) != null) throw new InvalidOperationException("Screen name occupied.");
+            return InTransaction<object>("Create status screen", () =>
+            {
             var result = shapes.CreateShapes(hmiDeviceName, screenName, items, true, 800, 480, "#112D42");
             if (!result.ScreenCreated || result.SucceededCount != items.Count)
                 throw new InvalidOperationException("Incomplete screen. Inspect before retrying. " +
@@ -49,8 +51,9 @@ namespace TiaMcpServer.Siemens
             var audit = shapes.InspectScreenDynamics(hmiDeviceName, screenName);
             if (dynamics.SucceededCount != bindings.Count || audit.ScreenObjectCount != items.Count ||
                 audit.TagDynamizationCount != tagNames.Length || tagNames.Any(t => !audit.TagReferenceCounts.ContainsKey(t)))
-                throw new InvalidOperationException("Screen binding mismatch. Inspect the unsaved screen.");
+                throw new InvalidOperationException("Screen binding mismatch; nothing was created.");
             return new { screenName, changed = true, saved = false, audit };
+            });
         }
 
         public object SetStartScreen(string expectedProjectPath, string hmiDeviceName, string screenName, string? expectedCurrent)

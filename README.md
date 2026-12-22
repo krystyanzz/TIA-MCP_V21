@@ -21,7 +21,7 @@ update the machine-local path and restart the session.
 
 ### Spreadsheet engineering for V21
 
-The Release server exposes 114 tools. Start a fresh MCP session after updating.
+The Release server exposes 122 tools. Start a fresh MCP session after updating.
 Every tool declares whether it is read-only or destructive, tool calls run one at
 a time, and `CloseProject` refuses unsaved changes unless `discardChanges` is true.
 See the [six spreadsheet tools and validation report](docs/ENGENHARIA_18.md)
@@ -30,6 +30,19 @@ Preview each section with the full expected project path. Review its plan and
 pass its planId as applyPlan only for the approved section. Inspect the results
 with ImportEngineeringSpreadsheet and inspectOnly=true before saving.
 No automatic save, download or Runtime activation is performed.
+
+Behaviour worth knowing:
+
+- Listings (`GetBlocks`, `GetTypes`, `GetDevices`, `GetBlocksWithHierarchy`) return a summary;
+  pass `includeDetails` for every TIA attribute. Block and type lists are paged (`offset`, `limit`).
+- Generators apply in one call. Pass `previewOnly=true` (or `apply=false`) to only preview.
+- HMI tags, animations, PLC tags and generators apply entirely or not at all. Shape batches keep
+  the shapes that succeeded and report the others.
+- `GeneratePlcBlocksFromScl` needs `overwrite=true` to replace existing objects, and lists blocks
+  left inconsistent by syntax errors.
+- Bulk loading: `CreateUnifiedTagsFromFile` (CSV) and `CreateUnifiedShapesFromFile` (JSON).
+- Also available: `FindReferences`, `ListSoftwareUnits`, `ListLibraryContent`,
+  `CreateFromLibrary`, `SaveToProjectLibrary`, `DeletePlcTagTable`.
 
 ### Engineering tools for V21
 

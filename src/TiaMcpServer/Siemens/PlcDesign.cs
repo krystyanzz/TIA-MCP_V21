@@ -94,7 +94,7 @@ VAR_OUTPUT
     FaultCode : Int;
 END_VAR
 VAR
-    PrevOpen, PrevClose : Bool;
+    PrevOpen, PrevClose : Bool := TRUE;
     Motion, FaultMemory : Int;
     ElapsedMs : DInt;
 END_VAR

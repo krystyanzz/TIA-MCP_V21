@@ -59,13 +59,14 @@ namespace TiaMcpServer.ModelContextProtocol
             return Execute("show device in editor", () => McpServer.Portal.ShowDeviceInEditor(devicePath));
         }
 
-        [McpServerTool(Name = "GeneratePlcBlocksFromScl", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import an external .scl source into a PLC and generate its blocks. Refuses duplicate external-source names and keeps no blocks on generation error.")]
+        [McpServerTool(Name = "GeneratePlcBlocksFromScl", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import an external .scl source into a PLC and generate its blocks. Refuses to replace existing blocks, types or sources unless overwrite=true. Blocks with syntax errors are still created and listed in inconsistentObjects; compile to see the errors.")]
         public static PlcSourceGenerationResult GeneratePlcBlocksFromScl(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath,
             [Description("Unique external source name inside the PLC")] string sourceName,
-            [Description("Absolute path of the .scl source file")] string sourcePath)
+            [Description("Absolute path of the .scl source file")] string sourcePath,
+            [Description("Replace blocks, types and the source that already have these names")] bool overwrite = false)
         {
-            return Execute("generate PLC blocks from SCL", () => McpServer.Portal.GeneratePlcBlocksFromScl(softwarePath, sourceName, sourcePath));
+            return Execute("generate PLC blocks from SCL", () => McpServer.Portal.GeneratePlcBlocksFromScl(softwarePath, sourceName, sourcePath, overwrite));
         }
 
         [McpServerTool(Name = "DeletePlcExternalSource", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete one PLC external source by its exact name. Generated blocks are not deleted and the project is not saved automatically.")]
@@ -175,13 +176,26 @@ namespace TiaMcpServer.ModelContextProtocol
                 expectedProjectPath, controllerInterface, remoteInterface, subnetName, ioSystemName, connectorIndex, verifyOnly));
         }
 
-        [McpServerTool(Name = "UpsertPlcTags", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Create or update one PLC tag table with exact symbolic names, data types and logical addresses. Duplicate names or addresses are rejected before mutation. Does not save automatically.")]
+        [McpServerTool(Name = "UpsertPlcTags", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Create or update one PLC tag table with exact symbolic names, data types and logical addresses. All tags are applied or none. ExternalAccessible/Visible/Writable are only changed when given. Does not save automatically.")]
         public static PlcTagBatchResult UpsertPlcTags(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath,
             [Description("Exact PLC tag table name")] string tableName,
             [Description("PLC tag names, data types and logical addresses")] List<PlcTagSpec> tags)
         {
-            return Execute("upsert PLC tags", () => McpServer.Portal.UpsertPlcTags(softwarePath, tableName, tags));
+            return Execute("upsert PLC tags", () =>
+            {
+                var result = McpServer.Portal.UpsertPlcTags(softwarePath, tableName, tags);
+                return result.FailedCount == 0 ? result
+                    : throw new InvalidOperationException("Nothing was changed. " + string.Join(" | ", result.Errors));
+            });
+        }
+
+        [McpServerTool(Name = "DeletePlcTagTable", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete one PLC tag table, with its tags, by exact name. Does not save automatically.")]
+        public static bool DeletePlcTagTable(
+            [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath,
+            [Description("Exact PLC tag table name")] string tableName)
+        {
+            return Execute("delete PLC tag table", () => McpServer.Portal.DeletePlcTagTable(softwarePath, tableName));
         }
 
         [McpServerTool(Name = "InspectPlcDownloadTargets", ReadOnly = true, OpenWorld = false), Description("List the online connection modes and target interfaces exposed for one PLC without going online or downloading.")]

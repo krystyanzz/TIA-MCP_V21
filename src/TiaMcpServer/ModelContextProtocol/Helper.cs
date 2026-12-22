@@ -3,6 +3,8 @@ using Siemens.Engineering.SW.Blocks;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Siemens.Engineering.SW.Types;
 
 namespace TiaMcpServer.ModelContextProtocol
 {
@@ -14,9 +16,13 @@ namespace TiaMcpServer.ModelContextProtocol
 
             if (obj != null)
             {
-                foreach (var attr in obj.GetAttributeInfos())
+                var infos = obj.GetAttributeInfos()
+                    .Where(info => (info.AccessMode & EngineeringAttributeAccessMode.Read) != 0).ToList();
+                var values = ReadTogether(obj, infos.Select(info => info.Name).ToList());
+                for (int i = 0; i < infos.Count; i++)
                 {
-                    object value = obj.GetAttribute(attr.Name);
+                    var attr = infos[i];
+                    var value = values[i];
                     attributes.Add(new Attribute
                     {
                         Name = attr.Name,
@@ -37,42 +43,96 @@ namespace TiaMcpServer.ModelContextProtocol
             return attributes;
         }
 
-        public static BlockGroupInfo BuildBlockHierarchy(PlcBlockGroup group)
+        // One Openness round trip for all values; single reads only if TIA rejects the batch.
+        private static IList<object?> ReadTogether(IEngineeringObject obj, IList<string> names)
         {
-            var groupInfo = new BlockGroupInfo
+            try
             {
-                Name = group.Name
-            };
-
-            var blockList = new List<ResponseBlockInfo>();
-            foreach (var block in group.Blocks)
+                return obj.GetAttributes(names).Cast<object?>().ToList();
+            }
+            catch (Exception)
             {
-                var attributes = Helper.GetAttributeList(block);
-                blockList.Add(new ResponseBlockInfo
+                return names.Select(name =>
                 {
-                    Name = block.Name,
-                    TypeName = block.GetType().Name,
-                    Namespace = block.Namespace,
-                    ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), block.ProgrammingLanguage),
-                    MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout),
-                    IsConsistent = block.IsConsistent,
-                    HeaderName = block.HeaderName,
-                    ModifiedDate = block.ModifiedDate,
-                    IsKnowHowProtected = block.IsKnowHowProtected,
-                    Attributes = attributes,
-                    Description = block.ToString()
-                });
+                    try { return (object?)obj.GetAttribute(name); }
+                    catch (Exception) { return null; }
+                }).ToList();
             }
-            groupInfo.Blocks = blockList;
+        }
 
-            var groupList = new List<BlockGroupInfo>();
-            foreach (var subGroup in group.Groups)
+        // Path relative to the root folder, as accepted by the block and type tools.
+        private static string Join(IEngineeringObject? parent, string name)
+        {
+            while (true)
             {
-                groupList.Add(BuildBlockHierarchy(subGroup));
+                if (parent is PlcBlockUserGroup blocks) name = blocks.Name + "/" + name;
+                else if (parent is PlcTypeUserGroup types) name = types.Name + "/" + name;
+                else return name;
+                parent = parent.Parent;
             }
-            groupInfo.Groups = groupList;
+        }
 
-            return groupInfo;
+        public static string PathOf(PlcBlock block) => Join(block.Parent, block.Name);
+
+        public static string PathOf(PlcType type) => Join(type.Parent, type.Name);
+
+        private static readonly string[] BlockSummary =
+            { "Name", "Number", "ProgrammingLanguage", "IsConsistent", "ModifiedDate", "IsKnowHowProtected" };
+
+        public static ResponseBlockInfo BlockInfo(PlcBlock block, bool details)
+        {
+            var values = ReadTogether((IEngineeringObject)block, BlockSummary);
+            var name = values[0]?.ToString() ?? "";
+            var info = new ResponseBlockInfo
+            {
+                Name = name,
+                Path = Join(block.Parent, name),
+                Number = values[1] as int?,
+                TypeName = block.GetType().Name,
+                ProgrammingLanguage = values[2]?.ToString(),
+                IsConsistent = values[3] as bool?,
+                ModifiedDate = values[4] as DateTime?,
+                IsKnowHowProtected = values[5] as bool?
+            };
+            if (details)
+            {
+                info.Namespace = block.Namespace;
+                info.MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout);
+                info.HeaderName = block.HeaderName;
+                info.Attributes = GetAttributeList(block);
+            }
+            return info;
+        }
+
+        public static ResponseTypeInfo TypeInfo(PlcType type, bool details)
+        {
+            var values = ReadTogether((IEngineeringObject)type, new[] { "Name", "IsConsistent", "ModifiedDate", "IsKnowHowProtected" });
+            var name = values[0]?.ToString() ?? "";
+            var info = new ResponseTypeInfo
+            {
+                Name = name,
+                Path = Join(type.Parent, name),
+                TypeName = type.GetType().Name,
+                IsConsistent = values[1] as bool?,
+                ModifiedDate = values[2] as DateTime?,
+                IsKnowHowProtected = values[3] as bool?
+            };
+            if (details)
+            {
+                info.Namespace = type.Namespace;
+                info.Attributes = GetAttributeList(type);
+            }
+            return info;
+        }
+
+        public static BlockGroupInfo BuildBlockHierarchy(PlcBlockGroup group, bool details = false)
+        {
+            return new BlockGroupInfo
+            {
+                Name = group.Name,
+                Blocks = group.Blocks.Select(block => BlockInfo(block, details)).ToList(),
+                Groups = group.Groups.Select(child => BuildBlockHierarchy(child, details)).ToList()
+            };
         }
     }
 }

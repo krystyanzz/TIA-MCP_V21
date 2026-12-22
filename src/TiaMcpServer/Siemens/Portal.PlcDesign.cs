@@ -17,14 +17,14 @@ namespace TiaMcpServer.Siemens
 {
     public partial class Portal
     {
-        public object GenerateStructures(string path, string plc, string workbook, string? token) =>
-            ApplyDesign(path, plc, PlcDesign.Structures(EngineeringBook.Read(workbook, true)), token);
+        public object GenerateStructures(string path, string plc, string workbook, string? token, bool previewOnly = false) =>
+            ApplyDesign(path, plc, PlcDesign.Structures(EngineeringBook.Read(workbook, true)), token, previewOnly);
 
-        public object GenerateValve(string path, string plc, string name, int openMs, int closeMs, string? token) =>
-            ApplyDesign(path, plc, new List<(string, string, string)> { (name, ".scl", PlcDesign.Valve(name, openMs, closeMs)) }, token);
+        public object GenerateValve(string path, string plc, string name, int openMs, int closeMs, string? token, bool previewOnly = false) =>
+            ApplyDesign(path, plc, new List<(string, string, string)> { (name, ".scl", PlcDesign.Valve(name, openMs, closeMs)) }, token, previewOnly);
 
         private object ApplyDesign(string path, string softwarePath,
-            List<(string Name, string Extension, string Source)> items, string? token)
+            List<(string Name, string Extension, string Source)> items, string? token, bool previewOnly)
         {
             lock (_hardwareLock)
             {
@@ -42,8 +42,8 @@ namespace TiaMcpServer.Siemens
                 var plan = items.Select(i => new { i.Name, i.Extension, i.Source }).ToArray();
                 using var hash = SHA256.Create();
                 var planId = Convert.ToBase64String(hash.ComputeHash(JsonSerializer.SerializeToUtf8Bytes(new { path, softwarePath, plan })));
-                if (token == null) return new { planId, plan };
-                if (planId != token) throw new InvalidOperationException("Review the current preview first.");
+                if (previewOnly) return new { planId, plan };
+                if (token != null && planId != token) throw new InvalidOperationException("Review the current preview first.");
                 var verified = new List<string>();
                 var result = EditHardware(path, "Create PLC design", () =>
                 {

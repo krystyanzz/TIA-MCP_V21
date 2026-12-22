@@ -57,12 +57,15 @@ namespace TiaMcpServer.Siemens.Unified
             object? items = api.OptionalProperty(screen, "ScreenItems", "Items");
             foreach (object item in api.Enumerate(items))
             {
-                bool scripts = api.OptionalProperty(item, "Scripts", "Events") is object;
-                bool dynamics = api.OptionalProperty(item, "Dynamizations", "Dynamics", "Animations") is object;
+                bool scripts = HasAny(item, "PropertyEventHandlers", "EventHandlers");
+                bool dynamics = HasAny(item, "Dynamizations");
                 var entry = new UnifiedReferenceObject { Name = NameOf(item), Type = item.GetType().Name, Classification = validator.ClassifyReferenceObject(item.GetType().Name, dynamics, scripts, scripts, false) };
-                foreach (string property in new[] { "Left", "Top", "Width", "Height", "X1", "Y1", "X2", "Y2", "CenterX", "CenterY", "Radius", "RadiusX", "RadiusY", "Font", "FontSize", "HorizontalAlignment", "ForegroundColor", "BackgroundColor", "BackColor", "AlternateBackColor", "BackFillPattern", "BorderColor", "AlternateBorderColor", "LineColor", "LineWidth", "BorderWidth", "Opacity", "RotationAngle", "Graphic", "GraphicStretchMode", "Padding", "Visible" })
+                var properties = new[] { "Left", "Top", "Width", "Height", "X1", "Y1", "X2", "Y2", "CenterX", "CenterY", "Radius", "RadiusX", "RadiusY", "Font", "FontSize", "HorizontalAlignment", "ForegroundColor", "BackgroundColor", "BackColor", "AlternateBackColor", "BackFillPattern", "BorderColor", "AlternateBorderColor", "LineColor", "LineWidth", "BorderWidth", "Opacity", "RotationAngle", "Graphic", "GraphicStretchMode", "Padding", "Visible" };
+                // Plain attributes are read in one round trip; parts such as Font one by one.
+                var attributes = ReadAttributes(item, properties);
+                foreach (string property in properties)
                 {
-                    object? value = api.OptionalProperty(item, property);
+                    object? value = attributes.TryGetValue(property, out var read) ? read : api.OptionalProperty(item, property);
                     if (value != null) entry.Properties[property] = value;
                 }
                 object? points = api.OptionalProperty(item, "Points");
@@ -209,23 +212,20 @@ namespace TiaMcpServer.Siemens.Unified
 
         public IReadOnlyList<UnifiedFaceplateInfo> ListFaceplates(string deviceName)
         {
-            object software = RequireSoftware(deviceName);
-            var composition = api.OptionalProperty(software, "FaceplateTypes", "Faceplates");
-            if (composition == null)
+            RequireSoftware(deviceName);
+            var types = portal.ProjectLibraryTypes();
+            var faceplates = types.Where(t => t.Kind.IndexOf("Faceplate", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            // When TIA does not tell faceplates apart, list every library type with its kind.
+            return (faceplates.Count > 0 ? faceplates : types).Select(t =>
             {
-                // Only an empty library proves absence when the panel API lacks enumeration.
-                if (portal.IsProjectTypeLibraryEmpty()) return Array.Empty<UnifiedFaceplateInfo>();
-                throw new UnifiedApiException("list-faceplates", "This panel cannot enumerate faceplates and the project type library is not empty.");
-            }
-            var result = new List<UnifiedFaceplateInfo>();
-            foreach (object type in api.Enumerate(composition))
-            {
-                var info = new UnifiedFaceplateInfo { Name = NameOf(type), Path = NameOf(type), DefaultVersion = api.OptionalProperty(type, "DefaultVersion")?.ToString(), ReleasedVersion = api.OptionalProperty(type, "ReleasedVersion")?.ToString(), Status = api.OptionalProperty(type, "State", "Status")?.ToString() ?? "Unknown", Modified = false };
-                foreach (object version in api.Enumerate(api.OptionalProperty(type, "Versions"))) info.Versions.Add(NameOf(version));
-                foreach (object member in api.Enumerate(api.OptionalProperty(type, "Interface", "Interfaces", "InterfaceMembers"))) info.Interfaces.Add($"{NameOf(member)}:{api.OptionalProperty(member, "DataType", "Type")}");
-                result.Add(info);
-            }
-            return result;
+                var info = new UnifiedFaceplateInfo
+                {
+                    Name = t.Name, Path = t.Path, Status = t.Kind, Modified = false,
+                    DefaultVersion = t.DefaultVersion, ReleasedVersion = t.DefaultVersion
+                };
+                foreach (var version in t.Versions) info.Versions.Add(version);
+                return info;
+            }).ToList();
         }
 
         public UnifiedValidationResult Validate(UnifiedScreenPlan plan)
@@ -377,6 +377,34 @@ namespace TiaMcpServer.Siemens.Unified
             }
         }
 
+        // Listing the attributes is a slow round trip; items of one type share the list.
+        private readonly Dictionary<Type, List<string>> _inspectedAttributes = new Dictionary<Type, List<string>>();
+
+        private Dictionary<string, object?> ReadAttributes(object item, string[] wanted)
+        {
+            var result = new Dictionary<string, object?>();
+            if (item is not IEngineeringObject engineering) return result;
+            if (!_inspectedAttributes.TryGetValue(item.GetType(), out var names))
+            {
+                names = engineering.GetAttributeInfos().Select(a => a.Name).Intersect(wanted).ToList();
+                _inspectedAttributes[item.GetType()] = names;
+            }
+            try
+            {
+                var values = engineering.GetAttributes(names);
+                for (var i = 0; i < names.Count; i++) result[names[i]] = values[i];
+            }
+            catch (Exception) { result.Clear(); }
+            return result;
+        }
+
+        // The collections always exist; what matters is whether they hold anything.
+        private bool HasAny(object target, params string[] collections) => collections.Any(name =>
+        {
+            var collection = api.OptionalProperty(target, name);
+            return collection != null && api.OptionalProperty(collection, "Count") is int count && count > 0;
+        });
+
         private object RequireSoftware(string name) => portal.GetUnifiedSoftware(name) ?? throw new UnifiedApiException("device", $"Unified HMI device '{name}' was not found or is inaccessible.");
         private List<object> GetScreens(object software) => api.Enumerate(api.RequireProperty(software, "screens", "Screens")).ToList();
         private object RequireScreen(object software, string name) => GetScreens(software).SingleOrDefault(s => NameOf(s).Equals(name, StringComparison.OrdinalIgnoreCase)) ?? throw new UnifiedApiException("screen", $"Screen '{name}' was not found.");
@@ -396,7 +424,7 @@ namespace TiaMcpServer.Siemens.Unified
                 BackColor = backColor,
                 ObjectCount = api.Enumerate(items).Count(),
                 ScreenType = screen.GetType().FullName,
-                HasScriptsOrEvents = api.OptionalProperty(screen, "Scripts", "Events") != null,
+                HasScriptsOrEvents = HasAny(screen, "PropertyEventHandlers", "EventHandlers"),
                 ReadOnly = true
             };
         }
