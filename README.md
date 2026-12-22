@@ -21,7 +21,7 @@ update the machine-local path and restart the session.
 
 ### Spreadsheet engineering for V21
 
-The Release server exposes 122 tools. Start a fresh MCP session after updating.
+The Release server exposes 129 tools. Start a fresh MCP session after updating.
 Every tool declares whether it is read-only or destructive, tool calls run one at
 a time, and `CloseProject` refuses unsaved changes unless `discardChanges` is true.
 See the [six spreadsheet tools and validation report](docs/ENGENHARIA_18.md)
@@ -43,6 +43,11 @@ Behaviour worth knowing:
 - Bulk loading: `CreateUnifiedTagsFromFile` (CSV) and `CreateUnifiedShapesFromFile` (JSON).
 - Also available: `FindReferences`, `ListSoftwareUnits`, `ListLibraryContent`,
   `CreateFromLibrary`, `SaveToProjectLibrary`, `DeletePlcTagTable`.
+- PLC tags by CSV: `ExportPlcTagsToFile` and `ImportPlcTagsFromFile`
+  (`Table;Name;DataType;Address;Comment`, or the Portuguese names). Tags missing from the file are kept.
+- `ExportPlcSources` writes one file per block, type and tag table, ready for Git.
+- `ExportBillOfMaterials` (XLSX, optionally compared with an approved `OrderNumber;Quantity` list).
+- Watch tables: `CreateWatchTable` (monitor only), `ListWatchTables`, `DeleteWatchTable`.
 
 ### Engineering tools for V21
 
