@@ -42,14 +42,15 @@ Behaviour worth knowing:
   `CreateFromLibrary`, `SaveToProjectLibrary`, `DeletePlcTagTable`.
 - PLC tags by CSV: `ExportPlcTagsToFile` and `ImportPlcTagsFromFile`
   (`Table;Name;DataType;Address;Comment`, or the Portuguese names). Tags missing from the file are kept.
-- `ExportPlcSources` writes one file per block, type and tag table, ready for Git.
+- `ExportPlcSources` writes one file per block, type and tag table, ready for Git. Use one folder per PLC.
+  Edited files are kept, or copied to `.bak` before being overwritten.
 - `ExportBillOfMaterials` (XLSX, optionally compared with an approved `OrderNumber;Quantity` list).
 - Watch tables: `CreateWatchTable` (monitor only), `ListWatchTables`, `DeleteWatchTable`.
 
 ### Engineering tools for V21
 
 Use the exact authorized local `.ap21` path as `expectedProjectPath`. The tools
-below operate offline. Preview and review every proposed change. No tool in this
+below operate offline. Review every proposed change. No tool in this
 table saves, downloads or starts a PLC.
 
 | Tool | Use and boundaries |
@@ -59,8 +60,8 @@ table saves, downloads or starts a PLC.
 | `GenerateIoListExcel` | Pass a new absolute `outputPath` ending in `.xlsx`. Creates one sheet per PLC, with local and remote slots and exact tag matches. Only 6ES7526-2BF00-0AB0 and the eight-bit 6ES7522-1BF00-0AB0 have individual output mapping. Other ranges keep the recorded byte and bit length. |
 | `GenerateProjectDocumentation` | Pass a new `.html` path. Includes hardware, network findings, PLC block inventory and the same I/O tables. Neither export overwrites a file. |
 | `AutoAssignIoAddresses` | Supply `cpuPath` as an array, `direction` as Input or Output, and `startByte`. Omit `applyPlan` for preview. Pass the returned `planId` as `applyPlan` with identical arguments to relocate. The transaction reserves each complete range, including status bytes. It rejects stale plans, shared addresses, cyclic moves and changes in directions with PLC tags. Review absolute code, HMI and external references separately. Read back and compile before saving. |
-| `GenerateBooleanFc` | Supply `softwarePath`, a fresh `blockName`, `language` LAD, FBD or SCL and `conditions` such as `["ReadySignal","!FaultSignal"]`. The FC computes ResultOk by ANDing conditions. FBD accepts 2 to 32 unique Boolean inputs. Use `\|` within a condition for OR, e.g. `["Automatico\|Manual","!Falha"]` generates `(Automatico OR Manual) AND NOT Falha`. Only local parameters are used. Preview by default. Use `apply: true` for creation. Compile separately. No automatic OB call. |
-| `CreateUnifiedStatusScreen` | Preview an 800 x 480 root screen with one to eight existing Boolean `tagNames`. Pass `hmiDeviceName`, a new `screenName` and `apply: true` for creation. Inspect the screen after a partial failure. |
+| `GenerateBooleanFc` | Supply `softwarePath`, a fresh `blockName`, `language` LAD, FBD or SCL and `conditions` such as `["ReadySignal","!FaultSignal"]`. The FC computes ResultOk by ANDing conditions. FBD accepts 2 to 32 unique Boolean inputs. Use `\|` within a condition for OR, e.g. `["Automatico\|Manual","!Falha"]` generates `(Automatico OR Manual) AND NOT Falha`. Only local parameters are used. It creates the block in one call; pass `apply: false` to only preview. Compile separately. No automatic OB call. |
+| `CreateUnifiedStatusScreen` | Creates an 800 x 480 root screen with one to eight existing Boolean `tagNames`. Pass `hmiDeviceName` and a new `screenName`, or `apply: false` to only preview. Inspect the screen after a partial failure. |
 | `SetUnifiedStartScreen` | Select a root screen. Omit `expectedCurrent` for preview, then supply the returned `current` to change the startup screen. |
 | `AuditUnifiedLayout` | Checks off-screen bounds and rectangle intersections. Intentional overlays may appear. Unsupported geometries are listed separately. |
 

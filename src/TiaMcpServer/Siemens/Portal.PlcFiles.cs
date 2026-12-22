@@ -18,7 +18,6 @@ namespace TiaMcpServer.Siemens
 {
     public partial class Portal
     {
-        private const string ExportManifest = "plc-export.json";
 
         private PlcSoftware RequirePlc(string softwarePath) =>
             GetPlcSoftware(softwarePath) ?? throw new InvalidOperationException($"PLC software '{softwarePath}' was not found.");
@@ -161,9 +160,8 @@ namespace TiaMcpServer.Siemens
         {
             var plc = RequirePlc(softwarePath);
             if (!Path.IsPathRooted(targetDirectory)) throw new ArgumentException("targetDirectory must be an absolute path.");
-            var root = Path.GetFullPath(targetDirectory).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            var folder = ExportFolder.Open(targetDirectory, $"{_project!.Name}/{plc.Name}");
             var sources = plc.ExternalSourceGroup;
-            var written = new List<string>();
             var stems = new List<string>();
             var failures = new List<string>();
             var skipped = new List<string>();
@@ -181,8 +179,7 @@ namespace TiaMcpServer.Siemens
 
             void Write(string stem, string extension, Action<FileInfo> export)
             {
-                SafeExport.Replace(root + (stem + extension).Replace('/', Path.DirectorySeparatorChar), export);
-                written.Add(stem + extension);
+                folder.Write(stem + extension, export);
             }
 
             // Text first; TIA refuses text sources for some objects, which then go out as XML.
@@ -234,28 +231,11 @@ namespace TiaMcpServer.Siemens
                 catch (Exception ex) { batch.AddError(name, ex); }
             }
 
-            var manifest = root + ExportManifest;
-            var removed = new List<string>();
-            if (File.Exists(manifest))
-            {
-                var previous = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(manifest)) ?? new List<string>();
-                foreach (var stale in PlcFiles.StaleFiles(previous, written, stems))
-                {
-                    var path = Path.GetFullPath(root + stale);
-                    if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
-                    File.Delete(path);
-                    removed.Add(stale);
-                }
-                // Objects that could not be exported this time are still listed, so they are tracked.
-                written.AddRange(previous.Where(file => !written.Contains(file, StringComparer.OrdinalIgnoreCase) && File.Exists(root + file)));
-            }
-            written.Sort(StringComparer.OrdinalIgnoreCase);
-            SafeExport.Replace(manifest, file => File.WriteAllText(file.FullName,
-                JsonSerializer.Serialize(written, new JsonSerializerOptions { WriteIndented = true })));
+            folder.Finish(stems);
 
             failures.AddRange(batch.Failures);
             skipped.AddRange(batch.Skipped);
-            return new { directory = root, files = written.Count, removed, skipped, failures };
+            return new { directory = Path.GetFullPath(targetDirectory), files = folder.Count, removed = folder.Removed, kept = folder.Kept, backedUp = folder.BackedUp, skipped, failures };
         }
 
         public object ExportBillOfMaterials(string outputPath, string approvedListPath)
