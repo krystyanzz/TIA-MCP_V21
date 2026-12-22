@@ -18,9 +18,6 @@ Thumbs.db
 
 # Local engineering exports and working files
 /tmp/
-/diagnostico_IO_MV23/
-/pngs_mv24_para_mv23/
-/FL_SWITCH_5900_V3_60/
 /*.png
 /*.jpg
 /*.jpeg
@@ -34,17 +31,5 @@ Thumbs.db
 /ESTADO_*.txt
 /AUDITORIA_INICIAL_*.txt
 
-# Keep the documented examples and their offline check
-/output/*
-!/output/engenharia18/
-!/output/plc115/
-/output/plc115/*
-!/output/plc115/Design.xlsx
-/output/engenharia18/*
-!/output/engenharia18/Modelo_Engenharia.xlsx
-!/output/engenharia18/final/
-/output/engenharia18/final/*
-!/output/engenharia18/final/check_logic.py
-!/output/engenharia18/final/Matrix18.s7dcl
-!/output/engenharia18/final/ScaleTank18.s7dcl
-!/output/engenharia18/final/Pump18.s7dcl
+# Local generator output
+/output/
