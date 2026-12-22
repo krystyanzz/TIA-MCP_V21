@@ -47,4 +47,3 @@ Commands and prerequisites are in the [test README](tests/TiaMcpServer.Test/READ
 - Follow the [style guide](docs/style.md).
 - Preserve the existing indentation, encoding (including the UTF-8 BOM) and CRLF line endings.
 - Document relevant limitations in the commit message or the related document.
-
