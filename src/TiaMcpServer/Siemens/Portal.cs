@@ -2239,9 +2239,10 @@ namespace TiaMcpServer.Siemens
                 
                 sb.AppendLine($"{GetTreePrefix(newAncestorStates, isLastDevice)}{device.Name} [Device: {device.TypeIdentifier}]");
 
-                if (device.DeviceItems != null && device.DeviceItems.Count > 0)
+                var deviceItems = device.DeviceItems.ToList();
+                if (deviceItems.Count > 0)
                 {
-                    GetProjectTreeDeviceItemsRecursive(sb, device.DeviceItems, new List<bool>(newAncestorStates) { isLastDevice });
+                    GetProjectTreeDeviceItemsRecursive(sb, deviceItems, new List<bool>(newAncestorStates) { isLastDevice });
                 }
             }
         }
@@ -2289,9 +2290,10 @@ namespace TiaMcpServer.Siemens
                 
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastDevice)}{device.Name} [Device]");
                 
-                if (device.DeviceItems != null && device.DeviceItems.Count > 0)
+                var deviceItems = device.DeviceItems.ToList();
+                if (deviceItems.Count > 0)
                 {
-                    GetProjectTreeDeviceItemsRecursive(sb, device.DeviceItems, new List<bool>(ancestorStates) { isLastDevice });
+                    GetProjectTreeDeviceItemsRecursive(sb, deviceItems, new List<bool>(ancestorStates) { isLastDevice });
                 }
             }
         }
@@ -2321,88 +2323,51 @@ namespace TiaMcpServer.Siemens
             }
         }
 
-        private void GetProjectTreeDeviceItemsRecursive(StringBuilder sb, DeviceItemComposition deviceItems, List<bool> ancestorStates)
+        // Every collection, name and service is read once: each access is a round trip to TIA Portal.
+        private void GetProjectTreeDeviceItemsRecursive(StringBuilder sb, IReadOnlyList<DeviceItem> deviceItems, List<bool> ancestorStates)
         {
-            var deviceItemsList = deviceItems.ToList();
-            
-            for (int i = 0; i < deviceItemsList.Count; i++)
+            for (int i = 0; i < deviceItems.Count; i++)
             {
-                var deviceItem = deviceItemsList[i];
-                var isLastDeviceItem = i == deviceItemsList.Count - 1;
-                
+                var deviceItem = deviceItems[i];
+                var isLastDeviceItem = i == deviceItems.Count - 1;
+
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastDeviceItem)}{deviceItem.Name} [DeviceItem]");
-                
+
                 var itemAncestorStates = new List<bool>(ancestorStates) { isLastDeviceItem };
-                
-                // Get software first
-                GetProjectTreeDeviceItemSoftware(sb, deviceItem, itemAncestorStates);
-                
-                // Then get items
-                if (deviceItem.Items != null && deviceItem.Items.Count > 0)
+                var items = deviceItem.Items.ToList();
+                var children = deviceItem.DeviceItems.ToList();
+
+                GetProjectTreeDeviceItemSoftware(sb, deviceItem, itemAncestorStates, items.Count > 0 || children.Count > 0);
+
+                for (int k = 0; k < items.Count; k++)
                 {
-                    GetProjectTreeItems(sb, deviceItem.Items, itemAncestorStates, deviceItem.DeviceItems != null && deviceItem.DeviceItems.Count > 0);
+                    var isLastItem = k == items.Count - 1 && children.Count == 0;
+                    sb.AppendLine($"{GetTreePrefix(itemAncestorStates, isLastItem)}{items[k].Name} [Hardware Component]");
                 }
-                
-                // Finally get sub-device items
-                if (deviceItem.DeviceItems != null && deviceItem.DeviceItems.Count > 0)
-                {
-                    GetProjectTreeDeviceItemsRecursive(sb, deviceItem.DeviceItems, itemAncestorStates);
-                }
-            }
-        }
-        
-        private void GetProjectTreeItems(StringBuilder sb, DeviceItemAssociation items, List<bool> ancestorStates, bool hasSubDeviceItems)
-        {
-            var itemsList = items.ToList();
-            
-            for (int i = 0; i < itemsList.Count; i++)
-            {
-                var subItem = itemsList[i];
-                var isLastItem = i == itemsList.Count - 1 && !hasSubDeviceItems;
-                
-                sb.AppendLine($"{GetTreePrefix(ancestorStates, isLastItem)}{subItem.Name} [Hardware Component]");
+
+                GetProjectTreeDeviceItemsRecursive(sb, children, itemAncestorStates);
             }
         }
 
-
-        private void GetProjectTreeDeviceItemSoftware(StringBuilder sb, DeviceItem deviceItem, List<bool> ancestorStates)
+        private void GetProjectTreeDeviceItemSoftware(StringBuilder sb, DeviceItem deviceItem, List<bool> ancestorStates, bool hasOtherItems)
         {
-            var softwareContainer = deviceItem.GetService<SoftwareContainer>();
-            var hasSoftware = false;
-            
-            //PLC software
-            if (softwareContainer?.Software is PlcSoftware plcSoftware)
-            {
-                var hasOtherItems = (deviceItem.Items != null && deviceItem.Items.Count > 0) ||
-                                   (deviceItem.DeviceItems != null && deviceItem.DeviceItems.Count > 0);
+            var software = deviceItem.GetService<SoftwareContainer>()?.Software;
+            if (software == null) return;
+
+            if (software is PlcSoftware plcSoftware)
                 sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems)}PlcSoftware: {plcSoftware.Name} [PLC Program]");
-                hasSoftware = true;
-            }
-
-            //WinCC HMI software
-            if (softwareContainer?.Software is HmiTarget hmiTarget)
-            {
-                var hasOtherItems = (deviceItem.Items != null && deviceItem.Items.Count > 0) ||
-                                   (deviceItem.DeviceItems != null && deviceItem.DeviceItems.Count > 0);
-                sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems && !hasSoftware)}HmiTarget: {hmiTarget.Name} [HMI Program]");
-            }
-
+            else if (software is HmiTarget hmiTarget)
+                sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems)}HmiTarget: {hmiTarget.Name} [HMI Program]");
             //Unified HMI software: dlls will only exist on TIA Portal V19 and newer.
-            if (Engineering.TiaMajorVersion >= 19)
-                TryGetUnifiedSoftware(sb, deviceItem, ancestorStates, softwareContainer, hasSoftware);
+            else if (Engineering.TiaMajorVersion >= 19)
+                AppendUnifiedSoftware(sb, software, ancestorStates, hasOtherItems);
         }
 
-        private bool TryGetUnifiedSoftware(StringBuilder sb, DeviceItem deviceItem, List<bool> ancestorStates, SoftwareContainer? softwareContainer, bool hasSoftware)
+        // Separate method so the Unified types are only loaded when they exist.
+        private void AppendUnifiedSoftware(StringBuilder sb, object software, List<bool> ancestorStates, bool hasOtherItems)
         {
-            if (softwareContainer?.Software is HmiSoftware hmiSoftware)
-            {
-                var hasOtherItems = (deviceItem.Items != null && deviceItem.Items.Count > 0) ||
-                                    (deviceItem.DeviceItems != null && deviceItem.DeviceItems.Count > 0);
-                sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems && !hasSoftware)}HmiSoftware: {hmiSoftware.Name} [HMI Program]");
-                hasSoftware = true;
-            }
-
-            return hasSoftware;
+            if (software is HmiSoftware hmiSoftware)
+                sb.AppendLine($"{GetTreePrefix(ancestorStates, !hasOtherItems)}HmiSoftware: {hmiSoftware.Name} [HMI Program]");
         }
 
         private void GetProjectTreeUngroupedDeviceGroup(StringBuilder sb, DeviceSystemGroup ungroupedDevicesGroup, List<bool> ancestorStates)

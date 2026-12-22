@@ -173,7 +173,8 @@ namespace TiaMcpServer.Siemens
             {
                 var parts = groupPath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(PlcFiles.SafeFileName);
                 var stem = string.Join("/", new[] { kind }.Concat(parts).Concat(new[] { PlcFiles.SafeFileName(name) }));
-                for (var n = 2; stems.Contains(stem, StringComparer.OrdinalIgnoreCase); n++) stem = stem.TrimEnd('~', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9') + "~" + n;
+                var first = stem;
+                for (var n = 2; stems.Contains(stem, StringComparer.OrdinalIgnoreCase); n++) stem = first + "~" + n;
                 stems.Add(stem);
                 return stem;
             }
