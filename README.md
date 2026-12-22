@@ -24,12 +24,9 @@ update the machine-local path and restart the session.
 The Release server exposes 129 tools. Start a fresh MCP session after updating.
 Every tool declares whether it is read-only or destructive, tool calls run one at
 a time, and `CloseProject` refuses unsaved changes unless `discardChanges` is true.
-See the [six spreadsheet tools and validation report](docs/ENGENHARIA_18.md)
-and [example workbook](output/engenharia18/Modelo_Engenharia.xlsx).
-Preview each section with the full expected project path. Review its plan and
-pass its planId as applyPlan only for the approved section. Inspect the results
-with ImportEngineeringSpreadsheet and inspectOnly=true before saving.
-No automatic save, download or Runtime activation is performed.
+Spreadsheet tools and templates are described in [docs/PLANILHA_ENGENHARIA.md](docs/PLANILHA_ENGENHARIA.md).
+They apply in one call; pass `previewOnly=true` to only validate. Nothing is saved, downloaded or
+activated automatically.
 
 Behaviour worth knowing:
 
@@ -167,9 +164,7 @@ Read-only discovery remains available through `ListUnifiedHmiDevices`,
 
 Rectangle fill-level properties (`alternateBackColor`, `showFillLevel`, `fillLevel`
 and `fillDirection`), IO-field font/border properties and direct tag-property
-dynamizations are supported by the typed path. A validated Etapa 1 example is under
-`examples/tanque-do-vitin-etapa1`; its generator creates a 1280×800 tank screen with
-native vector labels, internal tags and animations.
+dynamizations are supported by the typed path.
 
 ## Project, catalog and PLC helpers
 
@@ -183,12 +178,6 @@ native vector labels, internal tags and animations.
 - `DeletePlcBlock` removes one exact PLC block without saving automatically.
 - `DeletePlcExternalSource` removes one exact external source while preserving its
   already generated blocks.
-
-The disposable Etapa 1 tank example generator now emits V21 SimaticML/FlgNet.
-`tools/generate_tank_stage1_fbd.py --final` generates the
-44-network `FB_TankStage1` and the FBD `Main` call. The validated project compiled
-with zero errors and warnings; the original SCL file remains only as an offline
-historical reference.
 
 An MTP Unified panel is a WinCC Unified target; it is distinct from PC Runtime
 Unified, which requires a PC station/runtime application. Hardware creation can also
@@ -212,19 +201,8 @@ missing APIs produce explicit errors.
 }
 ```
 
-For large native drawings, generate call files and execute them through one MCP
-session with durable checkpoints:
-
-```powershell
-python .\tools\make_ship_tiago_painted_batch_calls.py --project D:\TIA-Work\Copy\Project.ap21
-python .\tools\tia_mcp_batch_runner.py .\tmp\tiago_svg_painted_batches --plan-only
-python .\tools\tia_mcp_batch_runner.py .\tmp\tiago_svg_painted_batches
-```
-
-If a call is interrupted, the runner records an in-flight batch and refuses to
-guess whether it completed. Inspect or clean the target screen before resolving
-that checkpoint. See [Unified screen generation](docs/UNIFIED_SCREEN_GENERATION.md)
-and [continuous learning](docs/CONTINUOUS_LEARNING.md).
+For large drawings, `CreateUnifiedShapesFromFile` loads a JSON file in one call. See
+[Unified screen generation](docs/UNIFIED_SCREEN_GENERATION.md).
 
 ### Building for TIA Portal V21
 
@@ -320,7 +298,7 @@ Maintained by **Paulo Leal Taveira** — fork of [heilingbrunner/tiaportal-mcp](
   - Not wired in this repo yet.
 - HTTP/Streamable HTTP: not implemented yet
   - The current ModelContextProtocol .NET package in use (0.3.0-preview.4) does not provide an HTTP server transport out of the box.
-  - Plan (see TODO): add `--transport http`, `--http-prefix`, and `--http-api-key`, host with `HttpListener`, and route POST `/mcp` to the MCP handlers. Later align with MCP Streamable HTTP spec.
+  - Possible future work: add `--transport http`, `--http-prefix`, and `--http-api-key`, host with `HttpListener`, and route POST `/mcp` to the MCP handlers. Later align with MCP Streamable HTTP spec.
 
 ## Copilot Chat
 
@@ -360,8 +338,8 @@ Maintained by **Paulo Leal Taveira** — fork of [heilingbrunner/tiaportal-mcp](
 
 ## PLC design tools for V21
 
-Use the exact expectedProjectPath and softwarePath for each tool. Both generators preview by default.
-Review the source and pass the returned planId as applyPlan with the same arguments to create new objects.
+Use the exact expectedProjectPath and softwarePath for each tool. Both generators create the objects in one
+call; pass previewOnly=true to only read the sources, and applyPlan=planId to apply exactly what was previewed.
 They keep MCP_ external sources. Inspect the project after any failure before retrying. Compile and verify before saving separately.
 
 - GeneratePlcDataBlocks reads an absolute workbookPath. Use a dedicated .xlsx with UDTs (Nome, Campo, Tipo)
