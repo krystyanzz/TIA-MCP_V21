@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Server;
 using System;
 using System.Threading.Tasks;
 using System.Xml;
@@ -132,6 +133,10 @@ namespace TiaMcpServer
                     .WithStdioServerTransport()
                     .WithToolsFromAssembly()
                     .WithPromptsFromAssembly();
+
+                // Read-only annotations let clients send calls in parallel; Openness takes one at a time.
+                var toolGate = new ToolCallGate();
+                builder.Services.PostConfigure<McpServerOptions>(server => SerializedTool.WrapAll(server, toolGate));
 
                 // Register the Portal service for dependency injection
                 if (startupPortal == null)

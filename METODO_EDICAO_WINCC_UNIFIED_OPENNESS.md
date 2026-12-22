@@ -267,8 +267,7 @@ apenas a resposta MCP: um envelope normal pode conter `failedCount > 0`.
 - Uma chamada de shapes não é uma transação do projeto. A validação prévia reduz o
   risco, mas uma exceção Siemens no meio exige inspeção/limpeza. Falhas por item agora
   tentam excluir o objeto parcial pelo nome.
-- O fluxo `CreateUnifiedScreenFromPlan` continua experimental e não herda as
-  garantias deste método.
+- O fluxo `CreateUnifiedScreenFromPlan` não é mais exposto como ferramenta MCP.
 
 ## 13. Resultado de referência
 

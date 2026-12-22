@@ -8,7 +8,7 @@ claims.
 | Path | Status on TIA Portal V21 | Intended use |
 |---|---|---|
 | Typed native shapes (`CreateUnifiedShapes`) | Compiles against the installed modular V21 API; mutation validation requires a disposable V21 project | Lines, polygons and basic editable screen objects |
-| Plan orchestration (`CreateUnifiedScreenFromPlan`) | Experimental; several stages remain incomplete | Validation/research only unless every stage is revalidated |
+| Plan orchestration (`CreateUnifiedScreenFromPlan`) | Not exposed as a tool | Use `ValidateUnifiedScreenPlan` for pure validation only |
 
 A run on 31 July 2026 produced a 1920x1080 screen of 1,074 objects and 7,799 points
 and was reported here as matching the generated model with zero geometry differences.
@@ -263,8 +263,8 @@ tag-driven rectangle fill level. The final project save completed successfully.
 
 ## Experimental plan path
 
-`CreateUnifiedScreenFromPlan` still contains useful pure validation and discovery,
-but its `SaveAs` identity check, generic item creation, faceplate behavior, screen
+`CreateUnifiedScreenFromPlan` is no longer exposed as an MCP tool. The service code
+still contains useful pure validation and discovery, but its `SaveAs` identity check, generic item creation, faceplate behavior, screen
 groups, compile result, rollback and integrity report must be independently proven
 before use. Do not infer guarantees for this path from the successful typed-shape
 workflow.

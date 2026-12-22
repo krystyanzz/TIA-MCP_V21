@@ -21,7 +21,9 @@ update the machine-local path and restart the session.
 
 ### Spreadsheet engineering for V21
 
-The Release server exposes 115 tools. Start a fresh MCP session after updating.
+The Release server exposes 114 tools. Start a fresh MCP session after updating.
+Every tool declares whether it is read-only or destructive, tool calls run one at
+a time, and `CloseProject` refuses unsaved changes unless `discardChanges` is true.
 See the [six spreadsheet tools and validation report](docs/ENGENHARIA_18.md)
 and [example workbook](output/engenharia18/Modelo_Engenharia.xlsx).
 Preview each section with the full expected project path. Review its plan and
@@ -138,9 +140,8 @@ There are two separate generation paths:
   `IOField`, internal tags, and tag color dynamizations. The main tools are
   `CreateUnifiedShapes`, `DeleteUnifiedShapes`, `DeleteUnifiedScreenIfExists`,
   `CreateUnifiedTags`, and `CreateUnifiedDynamizations`.
-- `CreateUnifiedScreenFromPlan` is an older experimental orchestration path. Its
-  `SaveAs`, faceplate, grouping, compile, and integrity-report stages are not fully
-  validated and must not be presented as transactional or production-ready.
+- `CreateUnifiedScreenFromPlan` is no longer exposed as a tool: it could not create
+  screen items with the V21 API. `ValidateUnifiedScreenPlan` remains available.
 
 Read-only discovery remains available through `ListUnifiedHmiDevices`,
 `ListUnifiedScreens`, `InspectUnifiedReferenceScreen`, and

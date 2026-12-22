@@ -31,9 +31,6 @@ namespace TiaMcpServer.Siemens
     {
         private const string PortalProcessIdEnvironmentVariable = "TIA_MCP_PORTAL_PROCESS_ID";
 
-        // closing parantheses for regex characters ommitted, because they are not relevant for regex detection
-        private readonly char[] _regexChars = ['.', '^', '$', '*', '+', '?', '(', '[', '{', '\\', '|'];
-
         private TiaPortal? _portal;
         private ProjectBase? _project;
         private LocalSession? _session;
@@ -409,27 +406,29 @@ namespace TiaMcpServer.Siemens
         public State GetState()
         {
             _logger?.LogInformation("Getting TIA Portal state...");
-            if (_portal != null)
-            {
-                // check for existing local sessions
-                if (_portal.LocalSessions.Any())
-                {
-                    _session = _portal.LocalSessions.First();
-                    _project = _session.Project;
-                }
-                // checks for existing projects
-                else if (_portal.Projects.Any())
-                {
-                    _project = _portal.Projects.First();
-                }
-            }
 
+            // A status query reports the current binding and never changes it.
+            // Use Connect, ConnectToProject or ReconnectProject to bind a project.
             return new State
             {
                 IsConnected = IsConnected(),
-                Project = _project != null ? _project.Name : "-",
-                Session = _session != null ? _session.Project.Name : "-"
+                Project = ReadName(() => _project?.Name),
+                Session = ReadName(() => _session?.Project.Name)
             };
+        }
+
+        private string ReadName(Func<string?> read)
+        {
+            try
+            {
+                return read() ?? "-";
+            }
+            catch (Exception ex)
+            {
+                // The project may have been closed in the TIA Portal window.
+                _logger?.LogWarning(ex, "The bound project is no longer readable.");
+                return "-";
+            }
         }
 
         #endregion
@@ -612,7 +611,7 @@ namespace TiaMcpServer.Siemens
             return SameCanonicalPath(CurrentProjectPath, Path.Combine(di.FullName, di.Name + ".ap21"));
         }
 
-        public bool CloseProject()
+        public bool CloseProject(bool discardChanges = false)
         {
             _logger?.LogInformation("Closing project...");
 
@@ -621,6 +620,7 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
+            CloseGuard.EnsureCanClose(_project!.IsModified, discardChanges);
             (_project as Project)?.Close();
             _project = null;
 
@@ -662,11 +662,9 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
-            if (_session != null)
+            if (_session != null && !CloseSession())
             {
-                _project = null;
-                _session?.Close();
-                _session = null;
+                return false;
             }
 
             try
@@ -720,7 +718,7 @@ namespace TiaMcpServer.Siemens
             return true;
         }
 
-        public bool CloseSession()
+        public bool CloseSession(bool discardChanges = false)
         {
             _logger?.LogInformation("Closing session...");
 
@@ -729,6 +727,7 @@ namespace TiaMcpServer.Siemens
                 return false;
             }
 
+            CloseGuard.EnsureCanClose(_session!.Project.IsModified, discardChanges);
             _project = null;
             _session?.Close();
             _session = null;
@@ -1491,32 +1490,13 @@ namespace TiaMcpServer.Siemens
                 if (blockGroup != null)
                 {
                     var path = blockPath.Contains("/") ? blockPath.Substring(0, blockPath.LastIndexOf("/")) : string.Empty;
-                    var regexName = blockPath.Contains("/") ? blockPath.Substring(blockPath.LastIndexOf("/") + 1) : blockPath;
-
-                    PlcBlock? block = null;
+                    var name = blockPath.Contains("/") ? blockPath.Substring(blockPath.LastIndexOf("/") + 1) : blockPath;
 
                     var group = GetPlcBlockGroupByPath(softwarePath, path);
                     if (group != null)
                     {
-                        if (regexName.IndexOfAny(_regexChars) >= 0)
-                        {
-                            try
-                            {
-                                var regex = new Regex(regexName, RegexOptions.IgnoreCase);
-                                block = group.Blocks.FirstOrDefault(b => regex.IsMatch(b.Name)) as PlcBlock;
-                            }
-                            catch (Exception)
-                            {
-                                // Invalid regex, return null
-                                return null;
-                            }
-                        }
-                        else
-                        {
-                            block = group.Blocks.FirstOrDefault(b => b.Name.Equals(regexName, StringComparison.OrdinalIgnoreCase));
-                        }
-
-                        return block;
+                        // Single-object lookups are literal: TIA names may contain regex metacharacters.
+                        return ExactName.Find<PlcBlock>(group.Blocks, name, candidate => candidate.Name);
                     }
                 }
             }
@@ -1541,32 +1521,13 @@ namespace TiaMcpServer.Siemens
                 if (typeGroup != null)
                 {
                     var path = typePath.Contains("/") ? typePath.Substring(0, typePath.LastIndexOf("/")) : string.Empty;
-                    var regexName = typePath.Contains("/") ? typePath.Substring(typePath.LastIndexOf("/") + 1) : typePath;
-
-                    PlcType? type = null;
+                    var name = typePath.Contains("/") ? typePath.Substring(typePath.LastIndexOf("/") + 1) : typePath;
 
                     var group = GetPlcTypeGroupByPath(softwarePath, path);
                     if (group != null)
                     {
-                        if (regexName.IndexOfAny(_regexChars) >= 0)
-                        {
-                            try
-                            {
-                                var regex = new Regex(regexName, RegexOptions.IgnoreCase);
-                                type = group.Types.FirstOrDefault(t => regex.IsMatch(t.Name)) as PlcType;
-                            }
-                            catch (Exception)
-                            {
-                                // Invalid regex, return null
-                                return null;
-                            }
-                        }
-                        else
-                        {
-                            type = group.Types.FirstOrDefault(t => t.Name.Equals(regexName, StringComparison.OrdinalIgnoreCase));
-                        }
-
-                        return type;
+                        // Single-object lookups are literal: TIA names may contain regex metacharacters.
+                        return ExactName.Find<PlcType>(group.Types, name, candidate => candidate.Name);
                     }
                 }
             }

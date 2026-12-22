@@ -63,7 +63,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region portal
 
-        [McpServerTool(Name = "Connect"), Description("Connect to TIA-Portal")]
+        [McpServerTool(Name = "Connect", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Connect to TIA-Portal")]
         public static ResponseConnect Connect()
         {
             Logger?.LogInformation("Connecting to TIA Portal...");
@@ -93,7 +93,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ListTiaPortalProcesses"), Description("List running TIA Portal processes and their announced project paths without attaching.")]
+        [McpServerTool(Name = "ListTiaPortalProcesses", ReadOnly = true, OpenWorld = false), Description("List running TIA Portal processes and their announced project paths without attaching.")]
         public static IReadOnlyList<PortalProcessInfo> ListTiaPortalProcesses()
         {
             try
@@ -106,7 +106,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ConnectToProject"), Description("Connect to the single running TIA Portal instance whose open project exactly matches the expected full .ap21 path.")]
+        [McpServerTool(Name = "ConnectToProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Connect to the single running TIA Portal instance whose open project exactly matches the expected full .ap21 path.")]
         public static ResponseConnect ConnectToProject(
             [Description("Exact full path of the already open authorized .ap21 project")] string projectPath)
         {
@@ -135,7 +135,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "Disconnect"), Description("Disconnect from TIA-Portal")]
+        [McpServerTool(Name = "Disconnect", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Disconnect from TIA-Portal")]
         public static ResponseDisconnect Disconnect()
         {
             try
@@ -167,7 +167,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region state
 
-        [McpServerTool(Name = "GetState"), Description("Get the state of the TIA-Portal MCP server")]
+        [McpServerTool(Name = "GetState", ReadOnly = true, OpenWorld = false), Description("Get the state of the TIA-Portal MCP server")]
         public static ResponseState GetState()
         {
             try
@@ -206,7 +206,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region project/session
 
-        [McpServerTool(Name = "GetProject"), Description("Get open local project/session")]
+        [McpServerTool(Name = "GetProject", ReadOnly = true, OpenWorld = false), Description("Get open local project/session")]
         public static ResponseGetProjects GetProjects()
         {
             try
@@ -247,7 +247,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "OpenProject"), Description("Open a TIA-Portal local project/session")]
+        [McpServerTool(Name = "OpenProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Open a TIA-Portal local project/session")]
         public static ResponseOpenProject OpenProject(
             [Description("path: defines the path where to the project/session")] string path)
         {
@@ -302,7 +302,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "SaveProject"), Description("Save the current TIA-Portal local project/session")]
+        [McpServerTool(Name = "SaveProject", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Save the current TIA-Portal local project/session")]
         public static ResponseSaveProject SaveProject()
         {
             try
@@ -352,7 +352,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "SaveAsProject"), Description("Save current TIA-Portal project/session with a new name")]
+        [McpServerTool(Name = "SaveAsProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Save current TIA-Portal project/session with a new name")]
         public static ResponseSaveAsProject SaveAsProject(
             [Description("newProjectPath: defines the new path where to save the project")] string newProjectPath)
         {
@@ -389,8 +389,9 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CloseProject"), Description("Close the current TIA-Portal project/session")]
-        public static ResponseCloseProject CloseProject()
+        [McpServerTool(Name = "CloseProject", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Close the current TIA-Portal project/session. Refuses when there are unsaved changes; call SaveProject first.")]
+        public static ResponseCloseProject CloseProject(
+            [Description("true only to throw away unsaved changes, after the user confirms. Default false.")] bool discardChanges = false)
         {
             try
             {
@@ -398,7 +399,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
                 if (Portal.IsLocalSession)
                 {
-                    success = Portal.CloseSession();
+                    success = Portal.CloseSession(discardChanges);
                     if (success)
                     {
                         return new ResponseCloseProject
@@ -418,7 +419,7 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
                 else
                 {
-                    success = Portal.CloseProject();
+                    success = Portal.CloseProject(discardChanges);
                     if (success)
                     {
                         return new ResponseCloseProject
@@ -438,6 +439,10 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
 
             }
+            catch (UnsavedChangesException ex)
+            {
+                throw new McpException(ex.Message, ex, McpErrorCode.InvalidParams);
+            }
             catch (Exception ex) when (ex is not McpException)
             {
                 throw new McpException($"Unexpected error closing local project/session: {ex.Message}", ex, McpErrorCode.InternalError);
@@ -448,7 +453,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region devices
 
-        [McpServerTool(Name = "GetProjectTree"), Description("Get project structure as a tree view on current local project/session")]
+        [McpServerTool(Name = "GetProjectTree", ReadOnly = true, OpenWorld = false), Description("Get project structure as a tree view on current local project/session")]
         public static ResponseProjectTree GetProjectTree()
         {
             try
@@ -479,7 +484,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDeviceInfo"), Description("Get info from a device from the current project/session")]
+        [McpServerTool(Name = "GetDeviceInfo", ReadOnly = true, OpenWorld = false), Description("Get info from a device from the current project/session")]
         public static ResponseDeviceInfo GetDeviceInfo(
             [Description("devicePath: defines the path in the project structure to the device")] string devicePath)
         {
@@ -515,7 +520,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDeviceItemInfo"), Description("Get info from a device item from the current project/session")]
+        [McpServerTool(Name = "GetDeviceItemInfo", ReadOnly = true, OpenWorld = false), Description("Get info from a device item from the current project/session")]
         public static ResponseDeviceItemInfo GetDeviceItemInfo(
             [Description("deviceItemPath: defines the path in the project structure to the device item")] string deviceItemPath)
         {
@@ -551,7 +556,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDevices"), Description("Get a list of all devices in the project/session")]
+        [McpServerTool(Name = "GetDevices", ReadOnly = true, OpenWorld = false), Description("Get a list of all devices in the project/session")]
         public static ResponseDevices GetDevices()
         {
             try
@@ -601,7 +606,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region plc software
 
-        [McpServerTool(Name = "GetSoftwareInfo"), Description("Get software info for a PLC or Unified panel, including nested paths.")]
+        [McpServerTool(Name = "GetSoftwareInfo", ReadOnly = true, OpenWorld = false), Description("Get software info for a PLC or Unified panel, including nested paths.")]
         public static ResponseSoftwareInfo GetSoftwareInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
         {
@@ -636,7 +641,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CompileSoftware"), Description("Compile PLC software or the Unified panel owning a selected HMI software path.")]
+        [McpServerTool(Name = "CompileSoftware", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Compile PLC software or the Unified panel owning a selected HMI software path.")]
         public static ResponseCompileSoftware CompileSoftware(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("password: the password to access adminsitration, default: no password")] string password = "")
@@ -670,7 +675,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CompilePlcDevice"), Description("Compile the complete PLC device hardware and software selected by its exact software path.")]
+        [McpServerTool(Name = "CompilePlcDevice", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Compile the complete PLC device hardware and software selected by its exact software path.")]
         public static ResponseCompileSoftware CompilePlcDevice(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath)
         {
@@ -722,7 +727,7 @@ namespace TiaMcpServer.ModelContextProtocol
             return $"State={result.State}; Errors={result.ErrorCount}; Warnings={result.WarningCount}. {details}";
         }
 
-        [McpServerTool(Name = "GetSoftwareTree"), Description("Get the structure/tree of a given PLC software showing blocks, types, and external sources")]
+        [McpServerTool(Name = "GetSoftwareTree", ReadOnly = true, OpenWorld = false), Description("Get the structure/tree of a given PLC software showing blocks, types, and external sources")]
         public static ResponseSoftwareTree GetSoftwareTree(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
         {
@@ -758,7 +763,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region blocks
 
-        [McpServerTool(Name = "GetBlockInfo"), Description("Get a block info, which is located in the plc software")]
+        [McpServerTool(Name = "GetBlockInfo", ReadOnly = true, OpenWorld = false), Description("Get a block info, which is located in the plc software")]
         public static ResponseBlockInfo GetBlockInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: defines the path in the project structure to the block")] string blockPath)
@@ -802,7 +807,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetBlocks"), Description("Get a list of blocks, which are located in plc software")]
+        [McpServerTool(Name = "GetBlocks", ReadOnly = true, OpenWorld = false), Description("Get a list of blocks, which are located in plc software")]
         public static ResponseBlocks GetBlocks(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "")
@@ -859,7 +864,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetBlocksWithHierarchy"), Description("Get a list of all blocks with their group hierarchy from the plc software.")]
+        [McpServerTool(Name = "GetBlocksWithHierarchy", ReadOnly = true, OpenWorld = false), Description("Get a list of all blocks with their group hierarchy from the plc software.")]
         public static ResponseBlocksWithHierarchy GetBlocksWithHierarchy(
         [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
         {
@@ -895,7 +900,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
 
 
-        [McpServerTool(Name = "ExportBlock"), Description("Export a block from plc software to file")]
+        [McpServerTool(Name = "ExportBlock", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a block from plc software to file")]
         public static ResponseExportBlock ExportBlock(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: full path to the block in the project structure, e.g. 'Group/Subgroup/Name' (single names are ambiguous)")] string blockPath,
@@ -1033,7 +1038,7 @@ namespace TiaMcpServer.ModelContextProtocol
                 return string.Empty; // best effort only
             }
         }
-        [McpServerTool(Name = "ImportBlock"), Description("Import a block file to plc software")]
+        [McpServerTool(Name = "ImportBlock", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import a block file to plc software")]
         public static ResponseImportBlock ImportBlock(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: defines the path in the project structure to the group, where to import the block")] string groupPath,
@@ -1064,7 +1069,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportBlocks"), Description("Export all blocks from the plc software to path")]
+        [McpServerTool(Name = "ExportBlocks", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export all blocks from the plc software to path")]
         public static async Task<ResponseExportBlocks> ExportBlocks(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
@@ -1263,7 +1268,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region types
 
-        [McpServerTool(Name = "GetTypeInfo"), Description("Get a type info from the plc software")]
+        [McpServerTool(Name = "GetTypeInfo", ReadOnly = true, OpenWorld = false), Description("Get a type info from the plc software")]
         public static ResponseTypeInfo GetTypeInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("typePath: defines the path in the project structure to the type")] string typePath)
@@ -1304,7 +1309,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetTypes"), Description("Get a list of types from the plc software")]
+        [McpServerTool(Name = "GetTypes", ReadOnly = true, OpenWorld = false), Description("Get a list of types from the plc software")]
         public static ResponseTypes GetTypes(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "")
@@ -1358,7 +1363,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportType"), Description("Export a type from the plc software")]
+        [McpServerTool(Name = "ExportType", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a type from the plc software")]
         public static ResponseExportType ExportType(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("exportPath: defines the path where export the type")] string exportPath,
@@ -1412,7 +1417,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ImportType"), Description("Import a type from file into the plc software")]
+        [McpServerTool(Name = "ImportType", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import a type from file into the plc software")]
         public static ResponseImportType ImportType(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: defines the path in the project structure to the group, where to import the type")] string groupPath,
@@ -1443,7 +1448,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportTypes"), Description("Export types from the plc software to path")]
+        [McpServerTool(Name = "ExportTypes", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export types from the plc software to path")]
         public static async Task<ResponseExportTypes> ExportTypes(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
@@ -1636,7 +1641,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region documents
 
-        [McpServerTool(Name = "ExportAsDocuments"), Description("Export as documents (.s7dcl/.s7res) from a block in the plc software to path")]
+        [McpServerTool(Name = "ExportAsDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export as documents (.s7dcl/.s7res) from a block in the plc software to path")]
         public static ResponseExportAsDocuments ExportAsDocuments(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: defines the path in the project structure to the block")] string blockPath,
@@ -1672,7 +1677,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportBlocksAsDocuments"), Description("Export as documents (.s7dcl/.s7res) from blocks in the plc software to path")]
+        [McpServerTool(Name = "ExportBlocksAsDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export as documents (.s7dcl/.s7res) from blocks in the plc software to path")]
         public static async Task<ResponseExportBlocksAsDocuments> ExportBlocksAsDocuments(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
@@ -1842,7 +1847,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ImportFromDocuments"), Description("Import program block from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
+        [McpServerTool(Name = "ImportFromDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import program block from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
         public static ResponseImportFromDocuments ImportFromDocuments(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: optional path within the PLC program where the block should be placed (empty for root)")] string groupPath,
@@ -1904,7 +1909,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ImportBlocksFromDocuments"), Description("Import program blocks from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
+        [McpServerTool(Name = "ImportBlocksFromDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import program blocks from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
         public static async Task<ResponseImportBlocksFromDocuments> ImportBlocksFromDocuments(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
