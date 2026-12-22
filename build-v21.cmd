@@ -39,4 +39,3 @@ if errorlevel 1 exit /b %errorlevel%
 
 echo Build completed. Output: src\TiaMcpServer\bin\Release\net48
 endlocal
-
