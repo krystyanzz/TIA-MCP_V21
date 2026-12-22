@@ -261,7 +261,7 @@ namespace TiaMcpServer.ModelContextProtocol
             return Execute("create tags from file", () => Service.CreateTags(hmiDeviceName, UnifiedFiles.Tags(UnifiedFiles.Read(filePath))));
         }
 
-        [McpServerTool(Name = "DeleteUnifiedTags", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete HMI tags by exact name from a WinCC Unified device.")]
+        [McpServerTool(Name = "DeleteUnifiedTags", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete HMI tags by exact name from a WinCC Unified device. All or nothing: if any name is missing, nothing is deleted.")]
         public static UnifiedTagBatchResult DeleteUnifiedTags(
             [Description("Exact Unified HMI device name")] string hmiDeviceName,
             [Description("Exact tag names to delete")] List<string> names)

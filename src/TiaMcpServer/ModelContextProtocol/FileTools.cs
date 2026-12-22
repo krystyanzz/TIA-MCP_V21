@@ -21,7 +21,7 @@ namespace TiaMcpServer.ModelContextProtocol
             [Description("Maximum changes listed, 0 for all")] int limit = 100) =>
             PlcProjectTools.Execute(nameof(ImportPlcTagsFromFile), () => McpServer.Portal.ImportPlcTags(softwarePath, filePath, tableName, previewOnly, limit));
 
-        [McpServerTool(Name = "ExportPlcSources", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a whole PLC into a folder for version control: SCL/STL/DB/UDT as text, other blocks as XML without timestamps, tag tables as CSV. Running it again updates the folder and removes files of deleted objects.")]
+        [McpServerTool(Name = "ExportPlcSources", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a whole PLC into a folder for version control: SCL/STL/DB/UDT as text, other blocks as XML without timestamps, tag tables as CSV. Running it again updates the folder and removes files of deleted objects. Edited files are never lost: they are kept, or copied to .bak before being overwritten. A folder that holds another PLC is refused.")]
         public static object ExportPlcSources(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath,
             [Description("Absolute folder, one per PLC")] string targetDirectory) =>

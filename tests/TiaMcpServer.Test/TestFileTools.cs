@@ -94,6 +94,71 @@ namespace TiaMcpServer.Test
             finally { Directory.Delete(target, true); }
         }
 
+        private static ExportFolder Export(string root, string plc, params (string File, string Text)[] files)
+        {
+            var folder = ExportFolder.Open(root, plc);
+            foreach (var (file, text) in files) folder.Write(file, target => File.WriteAllText(target.FullName, text));
+            folder.Finish(files.Select(f => f.File.Substring(0, f.File.LastIndexOf('.'))).ToList());
+            return folder;
+        }
+
+        private static void InTempFolder(System.Action<string> test)
+        {
+            var root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            try { test(root); }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [TestMethod]
+        public void ExportFolder_RemovesOnlyUntouchedFilesOfDeletedObjects() => InTempFolder(root =>
+        {
+            Export(root, "P/PLC_1", ("Blocks/A.scl", "a"), ("Blocks/B.scl", "b"), ("Blocks/C.scl", "c"));
+            File.WriteAllText(Path.Combine(root, "Blocks", "C.scl"), "edited");
+
+            var folder = Export(root, "P/PLC_1", ("Blocks/A.scl", "a"));
+
+            CollectionAssert.AreEqual(new[] { "Blocks/B.scl" }, folder.Removed);
+            CollectionAssert.AreEqual(new[] { "Blocks/C.scl" }, folder.Kept);
+            Assert.AreEqual("edited", File.ReadAllText(Path.Combine(root, "Blocks", "C.scl")));
+        });
+
+        [TestMethod]
+        public void ExportFolder_BacksUpEditedFilesButNotPlcChanges() => InTempFolder(root =>
+        {
+            Export(root, "P/PLC_1", ("A.scl", "one\r\n"), ("B.scl", "one"));
+            File.WriteAllText(Path.Combine(root, "A.scl"), "one\n");   // only line endings, as after a checkout
+            Assert.AreEqual(0, Export(root, "P/PLC_1", ("A.scl", "two"), ("B.scl", "two")).BackedUp.Count);
+
+            File.WriteAllText(Path.Combine(root, "A.scl"), "mine");
+            var folder = Export(root, "P/PLC_1", ("A.scl", "three"), ("B.scl", "two"));
+
+            CollectionAssert.AreEqual(new[] { "A.scl.bak" }, folder.BackedUp);
+            Assert.AreEqual("mine", File.ReadAllText(Path.Combine(root, "A.scl.bak")));
+            Assert.AreEqual("three", File.ReadAllText(Path.Combine(root, "A.scl")));
+        });
+
+        [TestMethod]
+        public void ExportFolder_RefusesAnotherPlcAndTrustsNoHashInTheOldManifest() => InTempFolder(root =>
+        {
+            Export(root, "P/PLC_1", ("A.scl", "a"));
+            Assert.ThrowsException<System.InvalidOperationException>(() => ExportFolder.Open(root, "P/PLC_2"));
+
+            File.WriteAllText(Path.Combine(root, ExportFolder.ManifestName), "[\"A.scl\"]");
+            var folder = Export(root, "P/PLC_2", ("B.scl", "b"));
+
+            CollectionAssert.AreEqual(new[] { "A.scl" }, folder.Kept);
+            Assert.IsTrue(File.Exists(Path.Combine(root, "A.scl")));
+        });
+
+        [TestMethod]
+        public void SclDeclarations_FollowsTheNameToTheNextLine()
+        {
+            var source = "FUNCTION_BLOCK\r\n// note\r\n\"Valve\"\r\nVAR\r\n  s : String := 'FUNCTION x';\r\n  \"TYPE\" : Int;\r\n  Type : Int;\r\n" +
+                "END_VAR\r\nBEGIN\r\n  /* FUNCTION y */ #Function := 1;\r\nEND_FUNCTION_BLOCK TYPE udtB\r\nEND_TYPE";
+
+            CollectionAssert.AreEqual(new[] { "Valve", "udtB" }, SclDeclarations.Names(source));
+        }
+
         [TestMethod]
         public void StaleFiles_RemovesDeletedObjectsAndKeepsFailedOnes()
         {

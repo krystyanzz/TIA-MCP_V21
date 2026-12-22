@@ -1833,30 +1833,31 @@ namespace TiaMcpServer.Siemens.Unified
                 throw new InvalidOperationException($"Unified HMI device '{hmiDeviceName}' was not found or is not WinCC Unified software.");
             }
 
-            var result = new UnifiedTagBatchResult { HmiDeviceName = hmiDeviceName, RequestedCount = names.Count };
+            // All or nothing: a name that does not exist is an error, so nobody carries on as if it were gone.
+            var wanted = names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var missing = wanted.Where(name => software.Tags.Find(name) == null).ToList();
+            if (missing.Count > 0)
+            {
+                throw new InvalidOperationException($"Tags not found: {string.Join(", ", missing)}. Nothing was deleted.");
+            }
+
             portal.InTransaction("Delete Unified tags", () =>
             {
-            foreach (var name in names)
-            {
-                var itemResult = new UnifiedShapeItemResult { Name = name, Type = "DeleteTag" };
-                try
+                foreach (var name in wanted)
                 {
-                    var tag = software.Tags.Find(name) ?? throw new InvalidOperationException("Tag not found.");
-                    tag.Delete();
-                    itemResult.Success = true;
+                    software.Tags.Find(name).Delete();
                 }
-                catch (Exception ex)
-                {
-                    itemResult.Success = false;
-                    itemResult.Error = ex.Message;
-                }
-                result.Items.Add(itemResult);
-            }
-            return true;
+
+                return true;
             });
-            result.SucceededCount = result.Items.Count(i => i.Success);
-            result.FailedCount = result.Items.Count(i => !i.Success);
-            return result;
+
+            return new UnifiedTagBatchResult
+            {
+                HmiDeviceName = hmiDeviceName,
+                RequestedCount = wanted.Count,
+                SucceededCount = wanted.Count,
+                Items = wanted.Select(name => new UnifiedShapeItemResult { Name = name, Type = "DeleteTag", Success = true }).ToList()
+            };
         }
 
         public bool DeleteScreen(string hmiDeviceName, string screenName)
