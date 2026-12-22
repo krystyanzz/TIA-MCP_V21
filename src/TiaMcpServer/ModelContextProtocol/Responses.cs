@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace TiaMcpServer.ModelContextProtocol
 {
@@ -13,6 +14,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public class ResponseAttributes : ResponseMessage
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IEnumerable<Attribute>? Attributes { get; set; }
     }
 
@@ -25,6 +27,9 @@ namespace TiaMcpServer.ModelContextProtocol
     public class ResponseDeviceInfo : ResponseAttributes
     {
         public string? Name { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? TypeIdentifier { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Description { get; set; }
     }
 
@@ -36,16 +41,21 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public class ResponseBlockInfo : ResponseAttributes
     {
-        //public string? Path { get; set; }
-        public string? TypeName { get; set; }
         public string? Name { get; set; }
+        public string? Path { get; set; }
+        public int? Number { get; set; }
+        public string? TypeName { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Namespace { get; set; }
         public string? ProgrammingLanguage { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? MemoryLayout { get; set; }
         public bool? IsConsistent { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? HeaderName { get; set; }
         public DateTime? ModifiedDate { get; set; }
         public bool? IsKnowHowProtected { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Description { get; set; }
     }
     public class ResponseBlocksWithHierarchy : ResponseMessage
@@ -55,13 +65,15 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public class ResponseTypeInfo : ResponseAttributes
     {
-        //public string? Path { get; set; }
         public string? Name { get; set; }
+        public string? Path { get; set; }
         public string? TypeName { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Namespace { get; set; }
         public bool? IsConsistent { get; set; }
         public DateTime? ModifiedDate { get; set; }
         public bool? IsKnowHowProtected { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Description { get; set; }
     }
 
@@ -146,6 +158,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public class ResponseExportBlocks : ResponseMessage
     {
+        public IEnumerable<string>? Skipped { get; set; }
         public IEnumerable<ResponseBlockInfo>? Items { get; set; }
         public IEnumerable<ResponseBlockInfo>? Inconsistent { get; set; }
     }
@@ -165,6 +178,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public class ResponseExportTypes : ResponseMessage
     {
+        public IEnumerable<string>? Skipped { get; set; }
         public IEnumerable<ResponseTypeInfo>? Items { get; set; }
         public IEnumerable<ResponseTypeInfo>? Inconsistent { get; set; }
     }

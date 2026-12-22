@@ -31,6 +31,8 @@ namespace TiaMcpServer.Models.Plc
         public string SourceName { get; set; } = string.Empty;
         public string SourcePath { get; set; } = string.Empty;
         public IReadOnlyList<string> GeneratedObjects { get; set; } = new List<string>();
+        // TIA keeps blocks from a source with syntax errors; they stay here until compiled.
+        public IReadOnlyList<string> InconsistentObjects { get; set; } = new List<string>();
     }
 
     public sealed class PlcTagSpec
@@ -38,9 +40,10 @@ namespace TiaMcpServer.Models.Plc
         public string Name { get; set; } = string.Empty;
         public string DataType { get; set; } = string.Empty;
         public string LogicalAddress { get; set; } = string.Empty;
-        public bool ExternalAccessible { get; set; } = true;
-        public bool ExternalVisible { get; set; } = true;
-        public bool ExternalWritable { get; set; } = true;
+        // Null keeps the current setting of an existing tag (new tags keep the TIA default).
+        public bool? ExternalAccessible { get; set; }
+        public bool? ExternalVisible { get; set; }
+        public bool? ExternalWritable { get; set; }
     }
 
     public sealed class PlcTagBatchResult

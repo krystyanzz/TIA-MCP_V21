@@ -61,9 +61,49 @@ namespace TiaMcpServer.ModelContextProtocol
             return _services.GetRequiredService<T>();
         }
 
+        #region helpers
+
+        private static T Guard<T>(string stage, Func<T> call)
+        {
+            try { return call(); }
+            catch (Exception ex) when (ex is not McpException)
+            {
+                Logger?.LogError(ex, "Failed {Stage}", stage);
+                throw new McpException($"Failed {stage}: {ex.Message}", ex, McpErrorCode.InternalError);
+            }
+        }
+
+        private static JsonObject Success() => new JsonObject { ["timestamp"] = DateTime.Now, ["success"] = true };
+
+        private static List<T> Page<T>(IReadOnlyList<T> all, int offset, int limit, JsonObject meta)
+        {
+            if (offset < 0 || limit < 0) throw new McpException("offset and limit cannot be negative.", McpErrorCode.InvalidParams);
+            var page = all.Skip(offset).Take(limit == 0 ? int.MaxValue : limit).ToList();
+            meta["total"] = all.Count;
+            meta["returned"] = page.Count;
+            if (offset + page.Count < all.Count) meta["nextOffset"] = offset + page.Count;
+            return page;
+        }
+
+        // Batch tools fail on partial results; the message says what did succeed.
+        private static void RequireAll(int done, int total, List<string> failures, string what)
+        {
+            if (failures.Count == 0) return;
+            throw new McpException($"Only {done} of {total} item(s) were {what}. Failed: {string.Join("; ", failures.Take(20))}", McpErrorCode.InternalError);
+        }
+
+        private static async Task ReportProgress(IMcpServer server, RequestContext<CallToolRequestParams> context, int progress, int total, string message)
+        {
+            var progressToken = context.Params?.ProgressToken;
+            if (progressToken == null) return;
+            await server.SendNotificationAsync("notifications/progress", new { Progress = progress, Total = total, Message = message, progressToken });
+        }
+
+        #endregion
+
         #region portal
 
-        [McpServerTool(Name = "Connect"), Description("Connect to TIA-Portal")]
+        [McpServerTool(Name = "Connect", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Connect to TIA-Portal")]
         public static ResponseConnect Connect()
         {
             Logger?.LogInformation("Connecting to TIA Portal...");
@@ -93,7 +133,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ListTiaPortalProcesses"), Description("List running TIA Portal processes and their announced project paths without attaching.")]
+        [McpServerTool(Name = "ListTiaPortalProcesses", ReadOnly = true, OpenWorld = false), Description("List running TIA Portal processes and their announced project paths without attaching.")]
         public static IReadOnlyList<PortalProcessInfo> ListTiaPortalProcesses()
         {
             try
@@ -106,7 +146,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ConnectToProject"), Description("Connect to the single running TIA Portal instance whose open project exactly matches the expected full .ap21 path.")]
+        [McpServerTool(Name = "ConnectToProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Connect to the single running TIA Portal instance whose open project exactly matches the expected full .ap21 path.")]
         public static ResponseConnect ConnectToProject(
             [Description("Exact full path of the already open authorized .ap21 project")] string projectPath)
         {
@@ -135,7 +175,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "Disconnect"), Description("Disconnect from TIA-Portal")]
+        [McpServerTool(Name = "Disconnect", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Disconnect from TIA-Portal")]
         public static ResponseDisconnect Disconnect()
         {
             try
@@ -167,7 +207,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region state
 
-        [McpServerTool(Name = "GetState"), Description("Get the state of the TIA-Portal MCP server")]
+        [McpServerTool(Name = "GetState", ReadOnly = true, OpenWorld = false), Description("Get the state of the TIA-Portal MCP server")]
         public static ResponseState GetState()
         {
             try
@@ -206,7 +246,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region project/session
 
-        [McpServerTool(Name = "GetProject"), Description("Get open local project/session")]
+        [McpServerTool(Name = "GetProject", ReadOnly = true, OpenWorld = false), Description("Get open local project/session")]
         public static ResponseGetProjects GetProjects()
         {
             try
@@ -247,7 +287,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "OpenProject"), Description("Open a TIA-Portal local project/session")]
+        [McpServerTool(Name = "OpenProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Open a TIA-Portal local project/session")]
         public static ResponseOpenProject OpenProject(
             [Description("path: defines the path where to the project/session")] string path)
         {
@@ -302,7 +342,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "SaveProject"), Description("Save the current TIA-Portal local project/session")]
+        [McpServerTool(Name = "SaveProject", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Save the current TIA-Portal local project/session")]
         public static ResponseSaveProject SaveProject()
         {
             try
@@ -352,7 +392,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "SaveAsProject"), Description("Save current TIA-Portal project/session with a new name")]
+        [McpServerTool(Name = "SaveAsProject", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Save current TIA-Portal project/session with a new name")]
         public static ResponseSaveAsProject SaveAsProject(
             [Description("newProjectPath: defines the new path where to save the project")] string newProjectPath)
         {
@@ -389,8 +429,9 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CloseProject"), Description("Close the current TIA-Portal project/session")]
-        public static ResponseCloseProject CloseProject()
+        [McpServerTool(Name = "CloseProject", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Close the current TIA-Portal project/session. Refuses when there are unsaved changes; call SaveProject first.")]
+        public static ResponseCloseProject CloseProject(
+            [Description("true only to throw away unsaved changes, after the user confirms. Default false.")] bool discardChanges = false)
         {
             try
             {
@@ -398,7 +439,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
                 if (Portal.IsLocalSession)
                 {
-                    success = Portal.CloseSession();
+                    success = Portal.CloseSession(discardChanges);
                     if (success)
                     {
                         return new ResponseCloseProject
@@ -418,7 +459,7 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
                 else
                 {
-                    success = Portal.CloseProject();
+                    success = Portal.CloseProject(discardChanges);
                     if (success)
                     {
                         return new ResponseCloseProject
@@ -438,6 +479,10 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
 
             }
+            catch (UnsavedChangesException ex)
+            {
+                throw new McpException(ex.Message, ex, McpErrorCode.InvalidParams);
+            }
             catch (Exception ex) when (ex is not McpException)
             {
                 throw new McpException($"Unexpected error closing local project/session: {ex.Message}", ex, McpErrorCode.InternalError);
@@ -448,7 +493,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region devices
 
-        [McpServerTool(Name = "GetProjectTree"), Description("Get project structure as a tree view on current local project/session")]
+        [McpServerTool(Name = "GetProjectTree", ReadOnly = true, OpenWorld = false), Description("Get project structure as a tree view on current local project/session")]
         public static ResponseProjectTree GetProjectTree()
         {
             try
@@ -479,7 +524,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDeviceInfo"), Description("Get info from a device from the current project/session")]
+        [McpServerTool(Name = "GetDeviceInfo", ReadOnly = true, OpenWorld = false), Description("Get info from a device from the current project/session")]
         public static ResponseDeviceInfo GetDeviceInfo(
             [Description("devicePath: defines the path in the project structure to the device")] string devicePath)
         {
@@ -515,7 +560,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDeviceItemInfo"), Description("Get info from a device item from the current project/session")]
+        [McpServerTool(Name = "GetDeviceItemInfo", ReadOnly = true, OpenWorld = false), Description("Get info from a device item from the current project/session")]
         public static ResponseDeviceItemInfo GetDeviceItemInfo(
             [Description("deviceItemPath: defines the path in the project structure to the device item")] string deviceItemPath)
         {
@@ -551,57 +596,27 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetDevices"), Description("Get a list of all devices in the project/session")]
-        public static ResponseDevices GetDevices()
+        [McpServerTool(Name = "GetDevices", ReadOnly = true, OpenWorld = false), Description("List the devices of the current project/session")]
+        public static ResponseDevices GetDevices(
+            [Description("includeDetails: also return every TIA attribute of each device (slow, large)")] bool includeDetails = false)
         {
-            try
+            return Guard("retrieving devices", () =>
             {
-                var list = Portal.GetDevices();
-                var responseList = new List<ResponseDeviceInfo>();
-
-                if (list != null)
+                var items = Portal.GetDevices().Select(device => new ResponseDeviceInfo
                 {
-                    foreach (var device in list)
-                    {
-                        if (device != null)
-                        {
-                            var attributes = Helper.GetAttributeList(device);
-                            responseList.Add(new ResponseDeviceInfo
-                            {
-                                Name = device.Name,
-                                Attributes = attributes,
-                                Description = device.ToString()
-                            });
-                        }
-                    }
-
-                    return new ResponseDevices
-                    {
-                        Message = "Devices retrieved",
-                        Items = responseList,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed retrieving devices", McpErrorCode.InternalError);
-                }
-            }
-            catch (Exception ex) when (ex is not McpException)
-            {
-                throw new McpException($"Unexpected error retrieving devices: {ex.Message}", ex, McpErrorCode.InternalError);
-            }
+                    Name = device.Name,
+                    TypeIdentifier = device.TypeIdentifier,
+                    Attributes = includeDetails ? Helper.GetAttributeList(device) : null
+                }).ToList();
+                return new ResponseDevices { Message = "Devices retrieved", Items = items, Meta = Success() };
+            });
         }
 
         #endregion
 
         #region plc software
 
-        [McpServerTool(Name = "GetSoftwareInfo"), Description("Get software info for a PLC or Unified panel, including nested paths.")]
+        [McpServerTool(Name = "GetSoftwareInfo", ReadOnly = true, OpenWorld = false), Description("Get software info for a PLC or Unified panel, including nested paths.")]
         public static ResponseSoftwareInfo GetSoftwareInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
         {
@@ -636,7 +651,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CompileSoftware"), Description("Compile PLC software or the Unified panel owning a selected HMI software path.")]
+        [McpServerTool(Name = "CompileSoftware", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Compile PLC software or the Unified panel owning a selected HMI software path.")]
         public static ResponseCompileSoftware CompileSoftware(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("password: the password to access adminsitration, default: no password")] string password = "")
@@ -670,7 +685,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "CompilePlcDevice"), Description("Compile the complete PLC device hardware and software selected by its exact software path.")]
+        [McpServerTool(Name = "CompilePlcDevice", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Compile the complete PLC device hardware and software selected by its exact software path.")]
         public static ResponseCompileSoftware CompilePlcDevice(
             [Description("Exact PLC software path, e.g. PLC_1")] string softwarePath)
         {
@@ -702,27 +717,12 @@ namespace TiaMcpServer.ModelContextProtocol
 
         private static string DescribeCompilerResult(CompilerResult result)
         {
-            var messages = new List<string>();
-
-            void AppendMessages(IEnumerable<CompilerResultMessage> source)
-            {
-                foreach (var message in source)
-                {
-                    if (!string.IsNullOrWhiteSpace(message.Description))
-                    {
-                        messages.Add($"[{message.State}] {message.Path}: {message.Description}");
-                    }
-
-                    AppendMessages(message.Messages);
-                }
-            }
-
-            AppendMessages(result.Messages);
-            var details = messages.Count == 0 ? "No compiler messages." : string.Join(" | ", messages);
+            var details = CompileReport.Build<CompilerResultMessage>(result.Messages,
+                m => m.Path, m => m.State.ToString(), m => m.Description, m => m.Messages);
             return $"State={result.State}; Errors={result.ErrorCount}; Warnings={result.WarningCount}. {details}";
         }
 
-        [McpServerTool(Name = "GetSoftwareTree"), Description("Get the structure/tree of a given PLC software showing blocks, types, and external sources")]
+        [McpServerTool(Name = "GetSoftwareTree", ReadOnly = true, OpenWorld = false), Description("Get the structure/tree of a given PLC software showing blocks, types, and external sources")]
         public static ResponseSoftwareTree GetSoftwareTree(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
         {
@@ -758,7 +758,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         #region blocks
 
-        [McpServerTool(Name = "GetBlockInfo"), Description("Get a block info, which is located in the plc software")]
+        [McpServerTool(Name = "GetBlockInfo", ReadOnly = true, OpenWorld = false), Description("Get a block info, which is located in the plc software")]
         public static ResponseBlockInfo GetBlockInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: defines the path in the project structure to the block")] string blockPath)
@@ -802,100 +802,47 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetBlocks"), Description("Get a list of blocks, which are located in plc software")]
+        [McpServerTool(Name = "GetBlocks", ReadOnly = true, OpenWorld = false), Description("List PLC blocks with path, number, language and state. Paged.")]
         public static ResponseBlocks GetBlocks(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
-            [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "")
+            [Description("regexName: name or regular expression to filter. Empty (default) lists all")] string regexName = "",
+            [Description("includeDetails: also return every TIA attribute of each item (slow, large)")] bool includeDetails = false,
+            [Description("offset: number of items to skip")] int offset = 0,
+            [Description("limit: maximum items to return, 0 for all")] int limit = 200)
         {
-            try
+            return Guard($"retrieving blocks from '{softwarePath}'", () =>
             {
-                var list = Portal.GetBlocks(softwarePath, regexName);
-
-                var responseList = new List<ResponseBlockInfo>();
-                foreach (var block in list)
+                var meta = Success();
+                var page = Page(Portal.GetBlocks(softwarePath, regexName), offset, limit, meta);
+                return new ResponseBlocks
                 {
-                    if (block != null)
-                    {
-                        var attributes = Helper.GetAttributeList(block);
-
-                        responseList.Add(new ResponseBlockInfo
-                        {
-                            Name = block.Name,
-                            TypeName = block.GetType().Name,
-                            Namespace = block.Namespace,
-                            ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), block.ProgrammingLanguage),
-                            MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout),
-                            IsConsistent = block.IsConsistent,
-                            HeaderName = block.HeaderName,
-                            ModifiedDate = block.ModifiedDate,
-                            IsKnowHowProtected = block.IsKnowHowProtected,
-                            Attributes = attributes,
-                            Description = block.ToString()
-                        });
-                    }
-                }
-
-                if (list != null)
-                {
-                    return new ResponseBlocks
-                    {
-                        Message = $"Blocks with regex '{regexName}' retrieved from '{softwarePath}'",
-                        Items = responseList,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed retrieving blocks with regex '{regexName}' in '{softwarePath}'", McpErrorCode.InternalError);
-                }
-            }
-            catch (Exception ex) when (ex is not McpException)
-            {
-                throw new McpException($"Unexpected error retrieving blocks with regex '{regexName}' in '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
-            }
+                    Message = $"Blocks retrieved from '{softwarePath}'",
+                    Items = page.Select(block => Helper.BlockInfo(block, includeDetails)).ToList(),
+                    Meta = meta
+                };
+            });
         }
 
-        [McpServerTool(Name = "GetBlocksWithHierarchy"), Description("Get a list of all blocks with their group hierarchy from the plc software.")]
+        [McpServerTool(Name = "GetBlocksWithHierarchy", ReadOnly = true, OpenWorld = false), Description("Get all PLC blocks arranged in their folder hierarchy.")]
         public static ResponseBlocksWithHierarchy GetBlocksWithHierarchy(
-        [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath)
+            [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
+            [Description("includeDetails: also return every TIA attribute of each block (slow, large)")] bool includeDetails = false)
         {
-            try
+            return Guard($"retrieving the block hierarchy of '{softwarePath}'", () =>
             {
-                var rootGroup = Portal.GetBlockRootGroup(softwarePath);
-                if (rootGroup != null)
+                var root = Portal.GetBlockRootGroup(softwarePath)
+                    ?? throw new McpException($"Block root group not found for '{softwarePath}'", McpErrorCode.InvalidParams);
+                return new ResponseBlocksWithHierarchy
                 {
-                    var hierarchy = Helper.BuildBlockHierarchy(rootGroup);
-                    return new ResponseBlocksWithHierarchy
-                    {
-                        Message = $"Block hierarchy retrieved from '{softwarePath}'",
-                        Root = hierarchy,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true
-                        }
-                    };
-                }
-                else
-                {
-                    // Specific failure: root group could not be resolved
-                    throw new McpException($"Block root group not found for '{softwarePath}'", McpErrorCode.InternalError);
-                }
-            }
-            catch (Exception ex) when (ex is not McpException)
-            {
-                // Generic unexpected failure wrapper
-                throw new McpException($"Unexpected error retrieving block hierarchy for '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
-            }
+                    Message = $"Block hierarchy retrieved from '{softwarePath}'",
+                    Root = Helper.BuildBlockHierarchy(root, includeDetails),
+                    Meta = Success()
+                };
+            });
         }
 
 
-
-        [McpServerTool(Name = "ExportBlock"), Description("Export a block from plc software to file")]
+        [McpServerTool(Name = "ExportBlock", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a block from plc software to file")]
         public static ResponseExportBlock ExportBlock(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: full path to the block in the project structure, e.g. 'Group/Subgroup/Name' (single names are ambiguous)")] string blockPath,
@@ -1033,7 +980,7 @@ namespace TiaMcpServer.ModelContextProtocol
                 return string.Empty; // best effort only
             }
         }
-        [McpServerTool(Name = "ImportBlock"), Description("Import a block file to plc software")]
+        [McpServerTool(Name = "ImportBlock", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import a block file to plc software")]
         public static ResponseImportBlock ImportBlock(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: defines the path in the project structure to the group, where to import the block")] string groupPath,
@@ -1064,206 +1011,50 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportBlocks"), Description("Export all blocks from the plc software to path")]
+        [McpServerTool(Name = "ExportBlocks", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export PLC blocks as XML files. Inconsistent blocks are skipped and listed.")]
         public static async Task<ResponseExportBlocks> ExportBlocks(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
-            [Description("exportPath: defines the path where to export the blocks")] string exportPath,
-            [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "",
+            [Description("exportPath: folder that receives the files")] string exportPath,
+            [Description("regexName: name or regular expression to filter. Empty (default) exports all")] string regexName = "",
             [Description("preservePath: preserves the path/structure of the plc software")] bool preservePath = false)
         {
-            var startTime = DateTime.Now;
-            var progressToken = context.Params?.ProgressToken;
-            
+            var started = DateTime.Now;
             try
             {
-                // First, get the list of blocks to determine total count
-                Logger?.LogInformation($"Starting export of blocks from '{softwarePath}' to '{exportPath}'");
-                
-                var allBlocks = await Task.Run(() => Portal.GetBlocks(softwarePath, regexName));
-                var totalBlocks = allBlocks?.Count ?? 0;
+                var result = await Task.Run(() => Portal.ExportBlocks(softwarePath, exportPath, regexName, preservePath))
+                    ?? throw new McpException("No project is open.", McpErrorCode.InvalidParams);
+                await ReportProgress(server, context, result.Count, result.Total, $"Exported {result.Count} of {result.Total} blocks");
+                RequireAll(result.Count, result.Total - result.Inconsistent.Count - result.Skipped.Count, result.Failures, $"exported to '{exportPath}'");
 
-                if (totalBlocks == 0)
+                var meta = Success();
+                meta["total"] = result.Total;
+                meta["exported"] = result.Count;
+                meta["inconsistentSkipped"] = result.Inconsistent.Count;
+                meta["duration"] = (DateTime.Now - started).TotalSeconds;
+                return new ResponseExportBlocks
                 {
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = "No blocks found to export",
-                            progressToken
-                        });
-                    }
-                    
-                    return new ResponseExportBlocks
-                    {
-                        Message = $"No blocks found with regex '{regexName}' in '{softwarePath}'",
-                        Items = new List<ResponseBlockInfo>(),
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalBlocks"] = 0,
-                            ["exportedBlocks"] = 0,
-                            ["duration"] = (DateTime.Now - startTime).TotalSeconds
-                        }
-                    };
-                }
-
-                // Send initial progress notification
-                if (progressToken != null)
-                {
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = 0,
-                        Total = totalBlocks,
-                        Message = $"Starting export of {totalBlocks} blocks...",
-                        progressToken
-                    });
-                }
-
-                // Export blocks asynchronously
-                var exportedBlocks = await Task.Run(() => Portal.ExportBlocks(softwarePath, exportPath, regexName, preservePath));
-
-                // Build list of inconsistent (skipped) blocks for reporting
-                var inconsistentInfos = new List<ResponseBlockInfo>();
-                if (allBlocks != null)
-                {
-                    foreach (var b in allBlocks)
-                    {
-                        if (b != null && b.IsConsistent == false)
-                        {
-                            var attrs = Helper.GetAttributeList(b);
-                            inconsistentInfos.Add(new ResponseBlockInfo
-                            {
-                                Name = b.Name,
-                                TypeName = b.GetType().Name,
-                                Namespace = b.Namespace,
-                                ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), b.ProgrammingLanguage),
-                                MemoryLayout = Enum.GetName(typeof(MemoryLayout), b.MemoryLayout),
-                                IsConsistent = b.IsConsistent,
-                                HeaderName = b.HeaderName,
-                                ModifiedDate = b.ModifiedDate,
-                                IsKnowHowProtected = b.IsKnowHowProtected,
-                                Attributes = attrs,
-                                Description = b.ToString()
-                            });
-                        }
-                    }
-                }
-                
-                // Send progress update after export completion
-                if (exportedBlocks != null && progressToken != null)
-                {
-                    var exportedCount = exportedBlocks.Count();
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = exportedCount,
-                        Total = totalBlocks,
-                        Message = $"Exported {exportedCount} of {totalBlocks} blocks",
-                        progressToken
-                    });
-                }
-
-                if (exportedBlocks != null)
-                {
-                    var responseList = new List<ResponseBlockInfo>();
-                    var processedCount = 0;
-                    
-                    foreach (var block in exportedBlocks)
-                    {
-                        if (block != null)
-                        {
-                            var attributes = Helper.GetAttributeList(block);
-
-                            responseList.Add(new ResponseBlockInfo
-                            {
-                                Name = block.Name,
-                                TypeName = block.GetType().Name,
-                                Namespace = block.Namespace,
-                                ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), block.ProgrammingLanguage),
-                                MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout),
-                                IsConsistent = block.IsConsistent,
-                                HeaderName = block.HeaderName,
-                                ModifiedDate = block.ModifiedDate,
-                                IsKnowHowProtected = block.IsKnowHowProtected,
-                                Attributes = attributes,
-                                Description = block.ToString()
-                            });
-                        }
-                        processedCount++;
-                    }
-
-                    // Send final progress notification
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = processedCount,
-                            Total = totalBlocks,
-                            Message = $"Export completed: {processedCount} blocks exported successfully",
-                            progressToken
-                        });
-                    }
-
-                    var duration = (DateTime.Now - startTime).TotalSeconds;
-                    Logger?.LogInformation($"Export completed: {processedCount} blocks exported in {duration:F2} seconds");
-
-                    return new ResponseExportBlocks
-                    {
-                        Message = $"Export completed: {processedCount} blocks with regex '{regexName}' exported from '{softwarePath}' to '{exportPath}'",
-                        Items = responseList,
-                        Inconsistent = inconsistentInfos,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalBlocks"] = totalBlocks,
-                            ["exportedBlocks"] = processedCount,
-                            ["inconsistentBlocks"] = inconsistentInfos.Count,
-                            ["duration"] = duration
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed exporting blocks with '{regexName}' from '{softwarePath}' to {exportPath}", McpErrorCode.InternalError);
-                }
+                    Message = $"Exported {result.Count} of {result.Total} blocks from '{softwarePath}' to '{exportPath}'",
+                    Items = result.Take(200).Select(item => Helper.BlockInfo(item, false)).ToList(),
+                    Skipped = result.Skipped,
+                    Inconsistent = result.Inconsistent.Select(item => Helper.BlockInfo(item, false)).ToList(),
+                    Meta = meta
+                };
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                // Send error progress notification if we have a progress token
-                if (progressToken != null)
-                {
-                    try
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = $"Export failed: {ex.Message}",
-                            Error = true,
-                            progressToken
-                        });
-                    }
-                    catch
-                    {
-                        // Ignore notification errors during error handling
-                    }
-                }
-                
-                Logger?.LogError(ex, $"Failed exporting blocks with '{regexName}' from '{softwarePath}' to {exportPath}");
-                throw new McpException($"Unexpected error exporting blocks with '{regexName}' from '{softwarePath}' to {exportPath}: {ex.Message}", ex, McpErrorCode.InternalError);
+                Logger?.LogError(ex, "ExportBlocks failed for {SoftwarePath}", softwarePath);
+                throw new McpException($"ExportBlocks failed for '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
             }
         }
+
 
         #endregion
 
         #region types
 
-        [McpServerTool(Name = "GetTypeInfo"), Description("Get a type info from the plc software")]
+        [McpServerTool(Name = "GetTypeInfo", ReadOnly = true, OpenWorld = false), Description("Get a type info from the plc software")]
         public static ResponseTypeInfo GetTypeInfo(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("typePath: defines the path in the project structure to the type")] string typePath)
@@ -1304,61 +1095,29 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "GetTypes"), Description("Get a list of types from the plc software")]
+        [McpServerTool(Name = "GetTypes", ReadOnly = true, OpenWorld = false), Description("List PLC data types with path and state. Paged.")]
         public static ResponseTypes GetTypes(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
-            [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "")
+            [Description("regexName: name or regular expression to filter. Empty (default) lists all")] string regexName = "",
+            [Description("includeDetails: also return every TIA attribute of each item (slow, large)")] bool includeDetails = false,
+            [Description("offset: number of items to skip")] int offset = 0,
+            [Description("limit: maximum items to return, 0 for all")] int limit = 200)
         {
-            try
+            return Guard($"retrieving types from '{softwarePath}'", () =>
             {
-                var list = Portal.GetTypes(softwarePath, regexName);
-
-                var responseList = new List<ResponseTypeInfo>();
-                foreach (var type in list)
+                var meta = Success();
+                var page = Page(Portal.GetTypes(softwarePath, regexName), offset, limit, meta);
+                return new ResponseTypes
                 {
-                    if (type != null)
-                    {
-                        var attributes = Helper.GetAttributeList(type);
-
-                        responseList.Add(new ResponseTypeInfo
-                        {
-                            Name = type.Name,
-                            TypeName = type.GetType().Name,
-                            Namespace = type.Namespace,
-                            IsConsistent = type.IsConsistent,
-                            ModifiedDate = type.ModifiedDate,
-                            IsKnowHowProtected = type.IsKnowHowProtected,
-                            Attributes = attributes,
-                            Description = type.ToString()
-                        });
-                    }
-                }
-
-                if (list != null)
-                {
-                    return new ResponseTypes
-                    {
-                        Message = $"Types with regex '{regexName}' retrieved from '{softwarePath}'",
-                        Items = responseList,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed retrieving user defined types with regex '{regexName}' in '{softwarePath}'", McpErrorCode.InternalError);
-                }
-            }
-            catch (Exception ex) when (ex is not McpException)
-            {
-                throw new McpException($"Unexpected error retrieving user defined types with regex '{regexName}' in '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
-            }
+                    Message = $"Types retrieved from '{softwarePath}'",
+                    Items = page.Select(type => Helper.TypeInfo(type, includeDetails)).ToList(),
+                    Meta = meta
+                };
+            });
         }
 
-        [McpServerTool(Name = "ExportType"), Description("Export a type from the plc software")]
+
+        [McpServerTool(Name = "ExportType", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export a type from the plc software")]
         public static ResponseExportType ExportType(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("exportPath: defines the path where export the type")] string exportPath,
@@ -1412,7 +1171,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ImportType"), Description("Import a type from file into the plc software")]
+        [McpServerTool(Name = "ImportType", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import a type from file into the plc software")]
         public static ResponseImportType ImportType(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: defines the path in the project structure to the group, where to import the type")] string groupPath,
@@ -1443,200 +1202,50 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportTypes"), Description("Export types from the plc software to path")]
+        [McpServerTool(Name = "ExportTypes", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export PLC data types as XML files. Inconsistent types are skipped and listed.")]
         public static async Task<ResponseExportTypes> ExportTypes(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
-            [Description("exportPath: defines the path where to export the types")] string exportPath,
-            [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "",
+            [Description("exportPath: folder that receives the files")] string exportPath,
+            [Description("regexName: name or regular expression to filter. Empty (default) exports all")] string regexName = "",
             [Description("preservePath: preserves the path/structure of the plc software")] bool preservePath = false)
         {
-            var startTime = DateTime.Now;
-            var progressToken = context.Params?.ProgressToken;
-            
+            var started = DateTime.Now;
             try
             {
-                // First, get the list of types to determine total count
-                Logger?.LogInformation($"Starting export of types from '{softwarePath}' to '{exportPath}'");
-                
-                var allTypes = await Task.Run(() => Portal.GetTypes(softwarePath, regexName));
-                var totalTypes = allTypes?.Count ?? 0;
+                var result = await Task.Run(() => Portal.ExportTypes(softwarePath, exportPath, regexName, preservePath))
+                    ?? throw new McpException("No project is open.", McpErrorCode.InvalidParams);
+                await ReportProgress(server, context, result.Count, result.Total, $"Exported {result.Count} of {result.Total} types");
+                RequireAll(result.Count, result.Total - result.Inconsistent.Count - result.Skipped.Count, result.Failures, $"exported to '{exportPath}'");
 
-                if (totalTypes == 0)
+                var meta = Success();
+                meta["total"] = result.Total;
+                meta["exported"] = result.Count;
+                meta["inconsistentSkipped"] = result.Inconsistent.Count;
+                meta["duration"] = (DateTime.Now - started).TotalSeconds;
+                return new ResponseExportTypes
                 {
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = "No types found to export",
-                            progressToken
-                        });
-                    }
-                    
-                    return new ResponseExportTypes
-                    {
-                        Message = $"No types found with regex '{regexName}' in '{softwarePath}'",
-                        Items = new List<ResponseTypeInfo>(),
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalTypes"] = 0,
-                            ["exportedTypes"] = 0,
-                            ["duration"] = (DateTime.Now - startTime).TotalSeconds
-                        }
-                    };
-                }
-
-                // Send initial progress notification
-                if (progressToken != null)
-                {
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = 0,
-                        Total = totalTypes,
-                        Message = $"Starting export of {totalTypes} types...",
-                        progressToken
-                    });
-                }
-
-                // Export types asynchronously
-                var exportedTypes = await Task.Run(() => Portal.ExportTypes(softwarePath, exportPath, regexName, preservePath));
-
-                // Build list of inconsistent (skipped) types for reporting
-                var inconsistentTypeInfos = new List<ResponseTypeInfo>();
-                if (allTypes != null)
-                {
-                    foreach (var t in allTypes)
-                    {
-                        if (t != null && t.IsConsistent == false)
-                        {
-                            var attrs = Helper.GetAttributeList(t);
-                            inconsistentTypeInfos.Add(new ResponseTypeInfo
-                            {
-                                Name = t.Name,
-                                TypeName = t.GetType().Name,
-                                Namespace = t.Namespace,
-                                IsConsistent = t.IsConsistent,
-                                ModifiedDate = t.ModifiedDate,
-                                IsKnowHowProtected = t.IsKnowHowProtected,
-                                Attributes = attrs,
-                                Description = t.ToString()
-                            });
-                        }
-                    }
-                }
-                
-                // Send progress update after export completion
-                if (exportedTypes != null && progressToken != null)
-                {
-                    var exportedCount = exportedTypes.Count();
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = exportedCount,
-                        Total = totalTypes,
-                        Message = $"Exported {exportedCount} of {totalTypes} types",
-                        progressToken
-                    });
-                }
-
-                if (exportedTypes != null)
-                {
-                    var responseList = new List<ResponseTypeInfo>();
-                    var processedCount = 0;
-                    
-                    foreach (var type in exportedTypes)
-                    {
-                        if (type != null)
-                        {
-                            var attributes = Helper.GetAttributeList(type);
-
-                            responseList.Add(new ResponseTypeInfo
-                            {
-                                Name = type.Name,
-                                TypeName = type.GetType().Name,
-                                Namespace = type.Namespace,
-                                IsConsistent = type.IsConsistent,
-                                ModifiedDate = type.ModifiedDate,
-                                IsKnowHowProtected = type.IsKnowHowProtected,
-                                Attributes = attributes,
-                                Description = type.ToString()
-                            });
-                        }
-                        processedCount++;
-                    }
-
-                    // Send final progress notification
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = processedCount,
-                            Total = totalTypes,
-                            Message = $"Export completed: {processedCount} types exported successfully",
-                            progressToken
-                        });
-                    }
-
-                    var duration = (DateTime.Now - startTime).TotalSeconds;
-                    Logger?.LogInformation($"Type export completed: {processedCount} types exported in {duration:F2} seconds");
-
-                    return new ResponseExportTypes
-                    {
-                        Message = $"Export completed: {processedCount} types with regex '{regexName}' exported from '{softwarePath}' to '{exportPath}'",
-                        Items = responseList,
-                        Inconsistent = inconsistentTypeInfos,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalTypes"] = totalTypes,
-                            ["exportedTypes"] = processedCount,
-                            ["inconsistentTypes"] = inconsistentTypeInfos.Count,
-                            ["duration"] = duration
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed exporting types '{regexName}' from '{softwarePath}' to {exportPath}", McpErrorCode.InternalError);
-                }
+                    Message = $"Exported {result.Count} of {result.Total} types from '{softwarePath}' to '{exportPath}'",
+                    Items = result.Take(200).Select(item => Helper.TypeInfo(item, false)).ToList(),
+                    Skipped = result.Skipped,
+                    Inconsistent = result.Inconsistent.Select(item => Helper.TypeInfo(item, false)).ToList(),
+                    Meta = meta
+                };
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                // Send error progress notification if we have a progress token
-                if (progressToken != null)
-                {
-                    try
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = $"Type export failed: {ex.Message}",
-                            Error = true,
-                            progressToken
-                        });
-                    }
-                    catch
-                    {
-                        // Ignore notification errors during error handling
-                    }
-                }
-                
-                Logger?.LogError(ex, $"Failed exporting types '{regexName}' from '{softwarePath}' to {exportPath}");
-                throw new McpException($"Unexpected error exporting types '{regexName}' from '{softwarePath}' to {exportPath}: {ex.Message}", ex, McpErrorCode.InternalError);
+                Logger?.LogError(ex, "ExportTypes failed for {SoftwarePath}", softwarePath);
+                throw new McpException($"ExportTypes failed for '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
             }
         }
+
 
         #endregion
 
         #region documents
 
-        [McpServerTool(Name = "ExportAsDocuments"), Description("Export as documents (.s7dcl/.s7res) from a block in the plc software to path")]
+        [McpServerTool(Name = "ExportAsDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export as documents (.s7dcl/.s7res) from a block in the plc software to path")]
         public static ResponseExportAsDocuments ExportAsDocuments(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("blockPath: defines the path in the project structure to the block")] string blockPath,
@@ -1672,177 +1281,47 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ExportBlocksAsDocuments"), Description("Export as documents (.s7dcl/.s7res) from blocks in the plc software to path")]
+        [McpServerTool(Name = "ExportBlocksAsDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Export PLC blocks as SIMATIC SD documents (.s7dcl/.s7res). Inconsistent blocks are skipped and listed.")]
         public static async Task<ResponseExportBlocksAsDocuments> ExportBlocksAsDocuments(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
-            [Description("exportPath: defines the path where to export the documents")] string exportPath,
-            [Description("regexName: defines the name or regular expression to find the block. Use empty string (default) to find all")] string regexName = "",
+            [Description("exportPath: folder that receives the files")] string exportPath,
+            [Description("regexName: name or regular expression to filter. Empty (default) exports all")] string regexName = "",
             [Description("preservePath: preserves the path/structure of the plc software")] bool preservePath = false)
         {
-            var startTime = DateTime.Now;
-            var progressToken = context.Params?.ProgressToken;
-            
+            var started = DateTime.Now;
             try
             {
                 if (Engineering.TiaMajorVersion < TiaPortalVersion.Major)
-                {
                     throw new McpException("ExportBlocksAsDocuments requires TIA Portal V21", McpErrorCode.InvalidParams);
-                }
-                // First, get the list of blocks to determine total count
-                Logger?.LogInformation($"Starting export of blocks as documents from '{softwarePath}' to '{exportPath}'");
-                
-                var allBlocks = await Task.Run(() => Portal.GetBlocks(softwarePath, regexName));
-                var totalBlocks = allBlocks?.Count ?? 0;
 
-                if (totalBlocks == 0)
+                var result = await Task.Run(() => Portal.ExportBlocksAsDocuments(softwarePath, exportPath, regexName, preservePath))
+                    ?? throw new McpException("No project is open.", McpErrorCode.InvalidParams);
+                await ReportProgress(server, context, result.Count, result.Total, $"Exported {result.Count} of {result.Total} blocks");
+                RequireAll(result.Count, result.Total - result.Inconsistent.Count, result.Failures, $"exported to '{exportPath}'");
+
+                var meta = Success();
+                meta["total"] = result.Total;
+                meta["exported"] = result.Count;
+                meta["inconsistentSkipped"] = result.Inconsistent.Count;
+                meta["duration"] = (DateTime.Now - started).TotalSeconds;
+                return new ResponseExportBlocksAsDocuments
                 {
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = "No blocks found to export as documents",
-                            progressToken
-                        });
-                    }
-                    
-                    return new ResponseExportBlocksAsDocuments
-                    {
-                        Message = $"No blocks found with regex '{regexName}' in '{softwarePath}'",
-                        Items = new List<ResponseBlockInfo>(),
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalBlocks"] = 0,
-                            ["exportedBlocks"] = 0,
-                            ["duration"] = (DateTime.Now - startTime).TotalSeconds
-                        }
-                    };
-                }
-
-                // Send initial progress notification
-                if (progressToken != null)
-                {
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = 0,
-                        Total = totalBlocks,
-                        Message = $"Starting export of {totalBlocks} blocks as documents...",
-                        progressToken
-                    });
-                }
-
-                // Export blocks as documents asynchronously
-                var exportedBlocks = await Task.Run(() => Portal.ExportBlocksAsDocuments(softwarePath, exportPath, regexName, preservePath));
-                
-                // Send progress update after export completion
-                if (exportedBlocks != null && progressToken != null)
-                {
-                    var exportedCount = exportedBlocks.Count();
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = exportedCount,
-                        Total = totalBlocks,
-                        Message = $"Exported {exportedCount} of {totalBlocks} blocks as documents",
-                        progressToken
-                    });
-                }
-
-                if (exportedBlocks != null)
-                {
-                    var responseList = new List<ResponseBlockInfo>();
-                    var processedCount = 0;
-                    
-                    foreach (var block in exportedBlocks)
-                    {
-                        if (block != null)
-                        {
-                            var attributes = Helper.GetAttributeList(block);
-
-                            responseList.Add(new ResponseBlockInfo
-                            {
-                                Name = block.Name,
-                                TypeName = block.GetType().Name,
-                                Namespace = block.Namespace,
-                                ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), block.ProgrammingLanguage),
-                                MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout),
-                                IsConsistent = block.IsConsistent,
-                                HeaderName = block.HeaderName,
-                                ModifiedDate = block.ModifiedDate,
-                                IsKnowHowProtected = block.IsKnowHowProtected,
-                                Attributes = attributes,
-                                Description = block.ToString()
-                            });
-                        }
-                        processedCount++;
-                    }
-
-                    // Send final progress notification
-                    if (progressToken != null)
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = processedCount,
-                            Total = totalBlocks,
-                            Message = $"Document export completed: {processedCount} blocks exported successfully",
-                            progressToken
-                        });
-                    }
-
-                    var duration = (DateTime.Now - startTime).TotalSeconds;
-                    Logger?.LogInformation($"Document export completed: {processedCount} blocks exported in {duration:F2} seconds");
-
-                    return new ResponseExportBlocksAsDocuments
-                    {
-                        Message = $"Document export completed: {processedCount} blocks with regex '{regexName}' exported from '{softwarePath}' to '{exportPath}'",
-                        Items = responseList,
-                        Meta = new JsonObject
-                        {
-                            ["timestamp"] = DateTime.Now,
-                            ["success"] = true,
-                            ["totalBlocks"] = totalBlocks,
-                            ["exportedBlocks"] = processedCount,
-                            ["duration"] = duration
-                        }
-                    };
-                }
-                else
-                {
-                    throw new McpException($"Failed exporting documents to '{exportPath}'", McpErrorCode.InternalError);
-                }
+                    Message = $"Exported {result.Count} of {result.Total} blocks from '{softwarePath}' to '{exportPath}'",
+                    Items = result.Take(200).Select(block => Helper.BlockInfo(block, false)).ToList(),
+                    Meta = meta
+                };
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                // Send error progress notification if we have a progress token
-                if (progressToken != null)
-                {
-                    try
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = $"Document export failed: {ex.Message}",
-                            Error = true,
-                            progressToken
-                        });
-                    }
-                    catch
-                    {
-                        // Ignore notification errors during error handling
-                    }
-                }
-                
-                Logger?.LogError(ex, $"Failed exporting documents to '{exportPath}'");
-                throw new McpException($"Unexpected error exporting documents to '{exportPath}': {ex.Message}", ex, McpErrorCode.InternalError);
+                Logger?.LogError(ex, "ExportBlocksAsDocuments failed for {SoftwarePath}", softwarePath);
+                throw new McpException($"ExportBlocksAsDocuments failed for '{softwarePath}': {ex.Message}", ex, McpErrorCode.InternalError);
             }
         }
 
-        [McpServerTool(Name = "ImportFromDocuments"), Description("Import program block from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
+
+        [McpServerTool(Name = "ImportFromDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import program block from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
         public static ResponseImportFromDocuments ImportFromDocuments(
             [Description("softwarePath: defines the path in the project structure to the plc software")] string softwarePath,
             [Description("groupPath: optional path within the PLC program where the block should be placed (empty for root)")] string groupPath,
@@ -1904,7 +1383,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
         }
 
-        [McpServerTool(Name = "ImportBlocksFromDocuments"), Description("Import program blocks from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
+        [McpServerTool(Name = "ImportBlocksFromDocuments", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Import program blocks from SIMATIC SD documents (.s7dcl/.s7res) into PLC software (V21)")]
         public static async Task<ResponseImportBlocksFromDocuments> ImportBlocksFromDocuments(
             IMcpServer server,
             RequestContext<CallToolRequestParams> context,
@@ -1970,84 +1449,26 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
 
                 var option = ParseImportDocumentOption(importOption);
-                var imported = await Task.Run(() => Portal.ImportBlocksFromDocuments(softwarePath, groupPath, importPath, regexName, option));
+                var imported = await Task.Run(() => Portal.ImportBlocksFromDocuments(softwarePath, groupPath, importPath, regexName, option))
+                    ?? throw new McpException("No project is open.", McpErrorCode.InvalidParams);
+                await ReportProgress(server, context, imported.Total - imported.Failures.Count, imported.Total, "Document import finished");
+                RequireAll(imported.Total - imported.Failures.Count, imported.Total, imported.Failures, $"imported from '{importPath}'");
 
-                var responseList = new List<ResponseBlockInfo>();
-                int processed = 0;
-                if (imported != null)
-                {
-                    foreach (var block in imported)
-                    {
-                        if (block != null)
-                        {
-                            var attributes = Helper.GetAttributeList(block);
-                            responseList.Add(new ResponseBlockInfo
-                            {
-                                Name = block.Name,
-                                TypeName = block.GetType().Name,
-                                Namespace = block.Namespace,
-                                ProgrammingLanguage = Enum.GetName(typeof(ProgrammingLanguage), block.ProgrammingLanguage),
-                                MemoryLayout = Enum.GetName(typeof(MemoryLayout), block.MemoryLayout),
-                                IsConsistent = block.IsConsistent,
-                                HeaderName = block.HeaderName,
-                                ModifiedDate = block.ModifiedDate,
-                                IsKnowHowProtected = block.IsKnowHowProtected,
-                                Attributes = attributes,
-                                Description = block.ToString()
-                            });
-                        }
-                        processed++;
-                    }
-                }
-
-                if (progressToken != null)
-                {
-                    await server.SendNotificationAsync("notifications/progress", new
-                    {
-                        Progress = processed,
-                        Total = total,
-                        Message = $"Document import completed: {processed} blocks imported successfully",
-                        progressToken
-                    });
-                }
-
-                var duration = (DateTime.Now - startTime).TotalSeconds;
-                Logger?.LogInformation($"Document import completed: {processed} blocks imported in {duration:F2} seconds");
-
+                var meta = Success();
+                meta["totalFiles"] = imported.Total;
+                meta["importedBlocks"] = imported.Count;
+                meta["duration"] = (DateTime.Now - startTime).TotalSeconds;
+                meta["warnings"] = scanWarnings;
                 return new ResponseImportBlocksFromDocuments
                 {
-                    Message = $"Document import completed: {processed} blocks imported from '{importPath}'",
-                    Items = responseList,
-                    Meta = new JsonObject
-                    {
-                        ["timestamp"] = DateTime.Now,
-                        ["success"] = true,
-                        ["totalBlocks"] = total,
-                        ["importedBlocks"] = processed,
-                        ["duration"] = duration,
-                        ["warnings"] = scanWarnings
-                    }
+                    Message = $"Imported {imported.Count} block(s) from '{importPath}'",
+                    Items = imported.Take(200).Select(block => Helper.BlockInfo(block, false)).ToList(),
+                    Meta = meta
                 };
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                if (progressToken != null)
-                {
-                    try
-                    {
-                        await server.SendNotificationAsync("notifications/progress", new
-                        {
-                            Progress = 0,
-                            Total = 0,
-                            Message = $"Document import failed: {ex.Message}",
-                            Error = true,
-                            progressToken
-                        });
-                    }
-                    catch { }
-                }
-
-                Logger?.LogError(ex, $"Failed importing documents from '{importPath}'");
+                Logger?.LogError(ex, "Failed importing documents from {ImportPath}", importPath);
                 throw new McpException($"Unexpected error importing documents from '{importPath}': {ex.Message}", ex, McpErrorCode.InternalError);
             }
         }

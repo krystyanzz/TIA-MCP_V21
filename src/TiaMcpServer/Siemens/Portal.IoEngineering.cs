@@ -42,17 +42,10 @@ namespace TiaMcpServer.Siemens
             }
         }
 
-        private static bool KnownOutputByte(string? order, AddressIoType type, int bits)
-        {
-            if (type != AddressIoType.Output) return false;
-            var article = order?.Replace(" ", "");
-            return (article == "6ES7526-2BF00-0AB0" && bits >= 8) ||
-                (article == "6ES7522-1BF00-0AB0" && bits == 8);
-        }
-
         private sealed class IoSegment
         {
             public Address Source = null!;
+            public DeviceItem Owner = null!;
             public string[] Path = null!;
             public string Order = "";
             public int Slot, Start, Bits, Target;
@@ -73,7 +66,7 @@ namespace TiaMcpServer.Siemens
                 while (owner.Parent is DeviceItem parent) owner = parent;
                 segments.Add(new IoSegment
                 {
-                    Source = address, Path = HardwareOwnerPath(address), Slot = owner.PositionNumber,
+                    Source = address, Owner = (DeviceItem)((IEngineeringInstance)address).Parent, Path = HardwareOwnerPath(address), Slot = owner.PositionNumber,
                     Order = TryAttribute(owner, "OrderNumber")?.ToString() ?? "",
                     Start = address.StartAddress, Bits = address.Length, Direction = direction
                 });
@@ -81,6 +74,25 @@ namespace TiaMcpServer.Siemens
             return segments.OrderBy(s => s.Direction).ThenBy(s => s.Path[0] == station ? 0 : 1)
                 .ThenBy(s => s.Path[0], StringComparer.Ordinal).ThenBy(s => s.Slot)
                 .ThenBy(s => string.Join("\0", s.Path), StringComparer.Ordinal).ThenBy(s => s.Start).ToList();
+        }
+
+        // Channel layout of one address range: offsets in bits from its start, in channel order.
+        private static List<(int Number, int Offset, int Bits)> Channels(DeviceItem owner, AddressIoType type, int bits)
+        {
+            var result = new List<(int, int, int)>();
+            var direction = type == AddressIoType.Input ? ChannelIoType.Input : ChannelIoType.Output;
+            var offset = 0;
+            foreach (var channel in owner.Channels.Where(c => c.IoType == direction).OrderBy(c => c.Number))
+            {
+                var width = 0;
+                try { width = Convert.ToInt32(channel.GetAttribute("ChannelWidth")); }
+                catch (Exception) { /* not every card publishes it */ }
+                if (width <= 0) width = channel.Type == ChannelType.Digital ? 1 : channel.Type == ChannelType.Analog ? 16 : 0;
+                if (width <= 0 || offset + width > bits) break;
+                result.Add((channel.Number, offset, width));
+                offset += width;
+            }
+            return result;
         }
 
         private static IEnumerable<PlcTag> Tags(IEnumerable<PlcTagTable> tables, IEnumerable<PlcTagTableUserGroup> groups)
@@ -118,11 +130,13 @@ namespace TiaMcpServer.Siemens
                 var blockers = Tags(group.TagTables, group.Groups)
                     .Where(t => (t.LogicalAddress ?? "").TrimStart('%').StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     .Select(t => t.Name).ToArray();
+                var failsafe = rows.Where(x => TryAttribute(x.Owner, "Failsafe_FDestinationAddress") != null ||
+                    TryAttribute(x.Owner, "Failsafe_FSourceAddress") != null).Select(x => string.Join("/", x.Path)).Distinct().ToArray();
                 using var hash = SHA256.Create();
                 var signature = JsonSerializer.SerializeToUtf8Bytes(new { expectedProjectPath, cpuPath, direction, moves });
                 var planId = Convert.ToBase64String(hash.ComputeHash(signature));
                 if (applyPlan == null)
-                    return new { planId, cpuPath, direction, moves, blockers, changeCount = changed.Length,
+                    return new { planId, cpuPath, direction, moves, blockers, failsafeModules = failsafe, changeCount = changed.Length,
                         warning = "Absolute code and external consumers require separate review. Tags are not rewritten.", saved = false };
                 if (applyPlan != planId) throw new InvalidOperationException("Stale plan. Preview again.");
                 if (changed.Any(r => r.Source.AddressControllers.Count != 1))

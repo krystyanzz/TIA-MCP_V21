@@ -46,7 +46,7 @@ namespace TiaMcpServer.Siemens
         }
 
         internal object RunBook(IUnifiedShapeService service, string expectedProjectPath, string softwarePath,
-            string hmiDeviceName, string workbookPath, string section, string? applyPlan, bool inspectOnly, string? storageDevice)
+            string hmiDeviceName, string workbookPath, string section, string? applyPlan, bool inspectOnly, string? storageDevice, bool previewOnly = false)
         {
             lock (_hardwareLock)
             {
@@ -202,10 +202,10 @@ namespace TiaMcpServer.Siemens
                 using var sha = SHA256.Create();
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(new { expectedProjectPath, softwarePath, hmiDeviceName, section, input, existing, sources, storageDevice, details });
                 string planId = Convert.ToBase64String(sha.ComputeHash(bytes));
-                if (applyPlan == null) return new { section, valid = errors.Count == 0, errors,
+                if (previewOnly) return new { section, valid = errors.Count == 0, errors,
                     planId = errors.Count == 0 ? planId : null, selected, existing, sources, truth, details,
                     plcSpecs, hmiSpecs, changed = false, saved = false };
-                if (errors.Count > 0 || applyPlan != planId)
+                if (errors.Count > 0 || (applyPlan != null && applyPlan != planId))
                     throw new InvalidOperationException("Invalid or stale preview. " + string.Join(" | ", errors));
                 var verified = new List<object>();
                 _logger?.LogInformation("Applying section {Section} with {Count} rows", section, selected.Length);

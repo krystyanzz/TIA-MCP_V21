@@ -37,7 +37,10 @@ namespace TiaMcpServer.Siemens
                     throw new InvalidOperationException("Active project changed.");
 
                 using var transaction = access.Transaction(project, operation);
-                bool changed = edit();
+                bool changed;
+                _inTransaction = true;
+                try { changed = edit(); }
+                finally { _inTransaction = false; }
                 if (changed) transaction.CommitOnDispose();
                 return new { projectPath = project.Path.FullName, changed, saved = false };
             }

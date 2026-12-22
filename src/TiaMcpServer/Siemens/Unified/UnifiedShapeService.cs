@@ -1494,139 +1494,119 @@ namespace TiaMcpServer.Siemens.Unified
                 throw new ArgumentException($"Duplicate HMI tag names in batch: {string.Join(", ", duplicateNames)}", nameof(tags));
             }
 
-            var snapshots = new Dictionary<string, UnifiedTagSnapshot>(StringComparer.OrdinalIgnoreCase);
             foreach (var spec in tags)
             {
                 if (string.IsNullOrWhiteSpace(spec.Name)) throw new ArgumentException("Every HMI tag requires a name.", nameof(tags));
-                HmiTag? existing = software.Tags.Find(spec.Name);
-                if (existing == null && spec.MustExist)
+                if (spec.MustExist && software.Tags.Find(spec.Name) == null)
                 {
                     throw new InvalidOperationException($"HMI tag '{spec.Name}' must already exist but was not found.");
                 }
-                snapshots[spec.Name] = UnifiedTagSnapshot.Capture(existing);
             }
 
-            var result = new UnifiedTagBatchResult { HmiDeviceName = hmiDeviceName, RequestedCount = tags.Count };
-
-            foreach (var spec in tags)
+            return portal.InTransaction("Create Unified tags", () =>
             {
-                var itemResult = new UnifiedShapeItemResult { Name = spec.Name, Type = "Tag" };
-                try
+                var result = new UnifiedTagBatchResult { HmiDeviceName = hmiDeviceName, RequestedCount = tags.Count };
+                foreach (var spec in tags)
                 {
-                    HmiTag? found = software.Tags.Find(spec.Name);
-                    // A tag cannot change table (TagTableName is read-only): recreate it
-                    // there with the same name, so references by name stay valid.
-                    if (found != null && !string.IsNullOrWhiteSpace(spec.TagTable)
-                        && !string.Equals(found.TagTableName, spec.TagTable, StringComparison.OrdinalIgnoreCase))
+                    var itemResult = new UnifiedShapeItemResult { Name = spec.Name, Type = "Tag" };
+                    try
                     {
-                        found.Delete();
-                        found = null;
+                        ApplyTag(software, spec);
+                        itemResult.Success = true;
                     }
-                    HmiTag tag = found ?? (string.IsNullOrWhiteSpace(spec.TagTable)
-                        ? software.Tags.Create(spec.Name)
-                        : software.Tags.Create(spec.Name, spec.TagTable));
-                    if (!string.IsNullOrWhiteSpace(spec.Connection)) tag.Connection = spec.Connection;
-                    tag.DataType = spec.DataType;
-                    if (!string.IsNullOrWhiteSpace(spec.PlcTag)) tag.PlcTag = spec.PlcTag;
-                    if (!string.IsNullOrWhiteSpace(spec.AccessMode))
+                    catch (Exception ex)
                     {
-                        if (!Enum.TryParse(spec.AccessMode, true, out HmiAccessMode accessMode))
-                        {
-                            throw new ArgumentException($"Unsupported HMI access mode '{spec.AccessMode}'.");
-                        }
-                        if (tag.AccessMode != accessMode) tag.AccessMode = accessMode;
-                    }
-                    if (!string.IsNullOrWhiteSpace(spec.Address)) tag.Address = spec.Address;
-                    if (!string.IsNullOrWhiteSpace(spec.AcquisitionCycle)) tag.AcquisitionCycle = spec.AcquisitionCycle;
-                    if (spec.BoolValue.HasValue) tag.InitialValue = spec.BoolValue.Value ? 1 : 0;
-                    else if (spec.IntValue.HasValue) tag.InitialValue = spec.IntValue.Value;
-                    else if (!string.IsNullOrWhiteSpace(spec.Connection)
-                        && string.Equals(spec.DataType, "Bool", StringComparison.OrdinalIgnoreCase))
-                    {
-                        tag.InitialValue = 0;
+                        itemResult.Error = ex.Message;
+                        logger?.LogWarning(ex, "Failed to create Unified tag {Name}", spec.Name);
                     }
 
-                    var validationErrors = GetValidationErrors(tag.Validate());
-                    if (validationErrors.Count > 0)
-                    {
-                        throw new InvalidOperationException($"Tag validation failed: {string.Join(" | ", validationErrors)}");
-                    }
-                    itemResult.Success = true;
-                }
-                catch (Exception ex)
-                {
-                    RestoreTag(software, spec.Name, snapshots[spec.Name]);
-                    itemResult.Success = false;
-                    itemResult.Error = ex.Message;
-                    logger?.LogWarning(ex, "Failed to create Unified tag {Name}", spec.Name);
+                    result.Items.Add(itemResult);
                 }
 
-                result.Items.Add(itemResult);
-            }
-
-            if (result.Items.Any(item => !item.Success))
-            {
-                foreach (var item in result.Items.Where(item => item.Success))
-                {
-                    RestoreTag(software, item.Name, snapshots[item.Name]);
-                    item.Success = false;
-                    item.Error = "Rolled back because another tag in the batch failed validation.";
-                }
-            }
-
-            result.SucceededCount = result.Items.Count(i => i.Success);
-            result.FailedCount = result.Items.Count(i => !i.Success);
-            return result;
+                RollBackAll(result.Items, "tag");
+                result.SucceededCount = result.Items.Count(i => i.Success);
+                result.FailedCount = result.Items.Count(i => !i.Success);
+                return result;
+            }, result => result.FailedCount == 0);
         }
 
-        private sealed class UnifiedTagSnapshot
+        private static void ApplyTag(HmiSoftware software, UnifiedTagSpec spec)
         {
-            public bool Exists { get; private set; }
-            public string Connection { get; private set; } = string.Empty;
-            public string DataType { get; private set; } = string.Empty;
-            public string PlcTag { get; private set; } = string.Empty;
-            public string Address { get; private set; } = string.Empty;
-            public HmiAccessMode AccessMode { get; private set; }
-            public string AcquisitionCycle { get; private set; } = string.Empty;
-            public object? InitialValue { get; private set; }
-
-            public static UnifiedTagSnapshot Capture(HmiTag? tag)
+            HmiTag? tag = software.Tags.Find(spec.Name);
+            var created = tag == null;
+            // A tag cannot change table (TagTableName is read-only): recreate it there with the same
+            // name and settings, so references by name stay valid.
+            if (tag != null && !string.IsNullOrWhiteSpace(spec.TagTable)
+                && !string.Equals(tag.TagTableName, spec.TagTable, StringComparison.OrdinalIgnoreCase))
             {
-                if (tag == null) return new UnifiedTagSnapshot();
-                return new UnifiedTagSnapshot
+                tag = MoveTag(software, tag, spec.TagTable);
+            }
+
+            tag ??= string.IsNullOrWhiteSpace(spec.TagTable)
+                ? software.Tags.Create(spec.Name)
+                : software.Tags.Create(spec.Name, spec.TagTable);
+
+            var dataType = !string.IsNullOrWhiteSpace(spec.DataType) ? spec.DataType : created ? "Bool" : null;
+            if (!string.IsNullOrWhiteSpace(spec.Connection)) tag.Connection = spec.Connection;
+            if (dataType != null) tag.DataType = dataType;
+            if (!string.IsNullOrWhiteSpace(spec.PlcTag)) tag.PlcTag = spec.PlcTag;
+            if (!string.IsNullOrWhiteSpace(spec.AccessMode))
+            {
+                if (!Enum.TryParse(spec.AccessMode, true, out HmiAccessMode accessMode))
                 {
-                    Exists = true,
-                    Connection = tag.Connection,
-                    DataType = tag.DataType,
-                    PlcTag = tag.PlcTag,
-                    Address = tag.Address,
-                    AccessMode = tag.AccessMode,
-                    AcquisitionCycle = tag.AcquisitionCycle,
-                    InitialValue = tag.InitialValue
-                };
+                    throw new ArgumentException($"Unsupported HMI access mode '{spec.AccessMode}'.");
+                }
+                if (tag.AccessMode != accessMode) tag.AccessMode = accessMode;
+            }
+            if (!string.IsNullOrWhiteSpace(spec.Address)) tag.Address = spec.Address;
+            if (!string.IsNullOrWhiteSpace(spec.AcquisitionCycle)) tag.AcquisitionCycle = spec.AcquisitionCycle;
+            if (spec.BoolValue.HasValue) tag.InitialValue = spec.BoolValue.Value ? 1 : 0;
+            else if (spec.IntValue.HasValue) tag.InitialValue = spec.IntValue.Value;
+            else if (created && !string.IsNullOrWhiteSpace(spec.Connection)
+                && string.Equals(dataType, "Bool", StringComparison.OrdinalIgnoreCase))
+            {
+                tag.InitialValue = 0;
+            }
+
+            var validationErrors = GetValidationErrors(tag.Validate());
+            if (validationErrors.Count > 0)
+            {
+                throw new InvalidOperationException($"Tag validation failed: {string.Join(" | ", validationErrors)}");
             }
         }
 
-        private static void RestoreTag(HmiSoftware software, string name, UnifiedTagSnapshot snapshot)
+        private static HmiTag MoveTag(HmiSoftware software, HmiTag tag, string table)
         {
-            HmiTag? tag = software.Tags.Find(name);
-            if (!snapshot.Exists)
+            var name = tag.Name;
+            if (tag.LoggingTags.Count > 0)
             {
-                tag?.Delete();
-                return;
+                throw new InvalidOperationException($"HMI tag '{name}' has logging tags that would be lost by moving it to table '{table}'.");
             }
-            if (tag == null) throw new InvalidOperationException($"Cannot restore deleted HMI tag '{name}'.");
 
-            tag.Connection = snapshot.Connection;
-            tag.DataType = snapshot.DataType;
-            tag.PlcTag = snapshot.PlcTag;
-            if (tag.AccessMode != snapshot.AccessMode) tag.AccessMode = snapshot.AccessMode;
-            if (!string.Equals(tag.Address, snapshot.Address, StringComparison.Ordinal)) tag.Address = snapshot.Address;
-            if (!string.Equals(tag.AcquisitionCycle, snapshot.AcquisitionCycle, StringComparison.Ordinal))
+            var (connection, dataType, plcTag, address) = (tag.Connection, tag.DataType, tag.PlcTag, tag.Address);
+            var (accessMode, cycle, initialValue) = (tag.AccessMode, tag.AcquisitionCycle, tag.InitialValue);
+            tag.Delete();
+
+            var moved = software.Tags.Create(name, table);
+            if (!string.IsNullOrEmpty(connection) && connection != "<Internal tag>") moved.Connection = connection;
+            moved.DataType = dataType;
+            if (!string.IsNullOrEmpty(plcTag)) moved.PlcTag = plcTag;
+            if (moved.AccessMode != accessMode) moved.AccessMode = accessMode;
+            if (!string.IsNullOrEmpty(address)) moved.Address = address;
+            if (!string.IsNullOrEmpty(cycle)) moved.AcquisitionCycle = cycle;
+            if (initialValue != null) moved.InitialValue = initialValue;
+            return moved;
+        }
+
+        private static void RollBackAll(IEnumerable<UnifiedShapeItemResult> items, string what)
+        {
+            var list = items.ToList();
+            if (list.All(item => item.Success)) return;
+            foreach (var item in list.Where(item => item.Success))
             {
-                tag.AcquisitionCycle = snapshot.AcquisitionCycle;
+                item.Success = false;
+                item.Error = $"Rolled back because another {what} in the batch failed.";
             }
-            tag.InitialValue = snapshot.InitialValue;
         }
 
         public IReadOnlyList<string> ListTagTables(string hmiDeviceName)
@@ -1854,6 +1834,8 @@ namespace TiaMcpServer.Siemens.Unified
             }
 
             var result = new UnifiedTagBatchResult { HmiDeviceName = hmiDeviceName, RequestedCount = names.Count };
+            portal.InTransaction("Delete Unified tags", () =>
+            {
             foreach (var name in names)
             {
                 var itemResult = new UnifiedShapeItemResult { Name = name, Type = "DeleteTag" };
@@ -1870,6 +1852,8 @@ namespace TiaMcpServer.Siemens.Unified
                 }
                 result.Items.Add(itemResult);
             }
+            return true;
+            });
             result.SucceededCount = result.Items.Count(i => i.Success);
             result.FailedCount = result.Items.Count(i => !i.Success);
             return result;
@@ -1912,6 +1896,8 @@ namespace TiaMcpServer.Siemens.Unified
             }
 
             var screen = software.Screens.Find(screenName) ?? throw new InvalidOperationException($"Screen '{screenName}' was not found on '{hmiDeviceName}'.");
+            return portal.InTransaction("Create Unified dynamizations", () =>
+            {
             var result = new UnifiedShapeBatchResult { HmiDeviceName = hmiDeviceName, ScreenName = screenName, RequestedCount = specs.Count };
 
             foreach (var spec in specs)
@@ -1954,11 +1940,11 @@ namespace TiaMcpServer.Siemens.Unified
                         var entries = dyn.ValueConverter.MappingTable.Entries;
                         foreach (var kv in spec.ValueToColor)
                         {
-                            int intValue = (kv.Key == "1" || kv.Key.Equals("true", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+                            var (from, to) = MappingValue.Range(kv.Key);
                             var entry = entries.Create<MappingTableEntryRange>();
-                            entry.From = intValue;
-                            entry.To = intValue;
-                            entry.Value = ParseColor(kv.Value);
+                            entry.From = from;
+                            entry.To = to;
+                            entry.Value = MappingValue.Scalar(kv.Value) ?? ParseColor(kv.Value);
                         }
                     }
                     itemResult.Success = true;
@@ -1973,9 +1959,11 @@ namespace TiaMcpServer.Siemens.Unified
                 result.Items.Add(itemResult);
             }
 
+            RollBackAll(result.Items, "dynamization");
             result.SucceededCount = result.Items.Count(i => i.Success);
             result.FailedCount = result.Items.Count(i => !i.Success);
             return result;
+            }, result => result.FailedCount == 0);
         }
 
         private static void CopyScreenPropertiesExceptBackground(HmiScreen source, HmiScreen target)
@@ -2034,6 +2022,10 @@ namespace TiaMcpServer.Siemens.Unified
                                 })
                                 .ToList()
                         };
+                        while (spec.Points.Count > 3 && PointKey(spec.Points[spec.Points.Count - 1]) == PointKey(spec.Points[spec.Points.Count - 2]))
+                        {
+                            spec.Points.RemoveAt(spec.Points.Count - 1);
+                        }
                         CreateOne(targetScreen, spec);
                         var targetPolygon = targetScreen.ScreenItems.Find(sourcePolygon.Name) as HmiPolygon
                             ?? throw new InvalidOperationException($"Cloned polygon '{sourcePolygon.Name}' was not found.");
@@ -2398,6 +2390,12 @@ namespace TiaMcpServer.Siemens.Unified
                         line.Y2 = ly2 - lTop;
                         if (spec.LineColor != null) line.LineColor = ParseColor(spec.LineColor);
                         if (spec.LineWidth.HasValue) line.LineWidth = spec.LineWidth.Value;
+                        int ax = line.Left + line.X1, ay = line.Top + line.Y1, bx = line.Left + line.X2, by = line.Top + line.Y2;
+                        if (ax != lx1 || ay != ly1 || bx != lx2 || by != ly2)
+                        {
+                            throw new InvalidOperationException(
+                                $"TIA did not retain line '{spec.Name}': requested {lx1},{ly1}-{lx2},{ly2}, got {ax},{ay}-{bx},{by}.");
+                        }
                         break;
                     }
                 case "Rectangle":

@@ -75,7 +75,7 @@ Use clear, actionable language. For example:
   target screen before resolving the checkpoint; never replay it blindly.
 - Reject duplicate object names before mutation. Save only after object/point counts
   and a visual inspection agree with the generated model.
-- `CreateUnifiedScreenFromPlan` remains experimental. Prefer the validated typed
+- `CreateUnifiedScreenFromPlan` is not exposed as a tool. Use the validated typed
   `CreateUnifiedShapes` path for native Line/Polyline/Polygon/basic-shape work.
 
 

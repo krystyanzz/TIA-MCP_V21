@@ -15,47 +15,47 @@ namespace TiaMcpServer.ModelContextProtocol
     {
         private static IProfessionalHmiService Service => McpServer.GetRequiredService<IProfessionalHmiService>();
 
-        [McpServerTool(Name = "ListSoftwareContainers"), Description("Read-only diagnostic listing of software containers, object paths, and runtime types in the open project.")]
+        [McpServerTool(Name = "ListSoftwareContainers", ReadOnly = true, OpenWorld = false), Description("Read-only diagnostic listing of software containers, object paths, and runtime types in the open project.")]
         public static IReadOnlyList<SoftwareContainerInfo> ListSoftwareContainers()
         {
             return Execute("list software containers", () => Service.ListSoftwareContainers());
         }
 
-        [McpServerTool(Name = "InspectDeviceTopology"), Description("Read-only diagnostic of all device and associated-item paths, type identifiers, and software-container availability for one exact device.")]
+        [McpServerTool(Name = "InspectDeviceTopology", ReadOnly = true, OpenWorld = false), Description("Read-only diagnostic of all device and associated-item paths, type identifiers, and software-container availability for one exact device.")]
         public static IReadOnlyList<DeviceTopologyInfo> InspectDeviceTopology(
             [Description("Exact device name returned by the project tree")] string deviceName)
         {
             return Execute("inspect device topology", () => Service.InspectDeviceTopology(deviceName));
         }
 
-        [McpServerTool(Name = "InspectEngineeringObjectGraph"), Description("Read-only self-description diagnostic of compositions and services exposed below one exact device.")]
+        [McpServerTool(Name = "InspectEngineeringObjectGraph", ReadOnly = true, OpenWorld = false), Description("Read-only self-description diagnostic of compositions and services exposed below one exact device.")]
         public static IReadOnlyList<EngineeringObjectDiagnosticInfo> InspectEngineeringObjectGraph(
             [Description("Exact device name returned by the project tree")] string deviceName)
         {
             return Execute("inspect engineering object graph", () => Service.InspectEngineeringObjectGraph(deviceName));
         }
 
-        [McpServerTool(Name = "ListProfessionalHmiTargets"), Description("Read-only discovery of WinCC Runtime Professional HMI targets in the open project.")]
+        [McpServerTool(Name = "ListProfessionalHmiTargets", ReadOnly = true, OpenWorld = false), Description("Read-only discovery of WinCC Runtime Professional HMI targets in the open project.")]
         public static IReadOnlyList<ProfessionalHmiTargetInfo> ListProfessionalHmiTargets()
         {
             return Execute("list targets", () => Service.ListTargets());
         }
 
-        [McpServerTool(Name = "ListProfessionalScreens"), Description("Read-only listing of standard screens and screen folders for a WinCC Runtime Professional HMI target.")]
+        [McpServerTool(Name = "ListProfessionalScreens", ReadOnly = true, OpenWorld = false), Description("Read-only listing of standard screens and screen folders for a WinCC Runtime Professional HMI target.")]
         public static IReadOnlyList<ProfessionalScreenInfo> ListProfessionalScreens(
             [Description("Exact HMI target name, device name, or device item path returned by ListProfessionalHmiTargets")] string hmiTargetName)
         {
             return Execute("list screens", () => Service.ListScreens(hmiTargetName));
         }
 
-        [McpServerTool(Name = "ListProfessionalScreenFolders"), Description("Read-only listing of screen folders for a WinCC Runtime Professional HMI target.")]
+        [McpServerTool(Name = "ListProfessionalScreenFolders", ReadOnly = true, OpenWorld = false), Description("Read-only listing of screen folders for a WinCC Runtime Professional HMI target.")]
         public static IReadOnlyList<ProfessionalScreenFolderInfo> ListProfessionalScreenFolders(
             [Description("Exact HMI target name, device name, or device item path returned by ListProfessionalHmiTargets")] string hmiTargetName)
         {
             return Execute("list screen folders", () => Service.ListScreenFolders(hmiTargetName));
         }
 
-        [McpServerTool(Name = "CreateProfessionalScreenFolder"), Description("Create one new root screen folder in a WinCC Runtime Professional HMI target. Duplicate names are rejected and the project is not saved automatically.")]
+        [McpServerTool(Name = "CreateProfessionalScreenFolder", ReadOnly = false, Destructive = false, OpenWorld = false), Description("Create one new root screen folder in a WinCC Runtime Professional HMI target. Duplicate names are rejected and the project is not saved automatically.")]
         public static ProfessionalScreenFolderWriteResult CreateProfessionalScreenFolder(
             [Description("Exact HMI target name, device name, or device item path returned by ListProfessionalHmiTargets")] string hmiTargetName,
             [Description("New root screen folder name; path separators are forbidden")] string folderName)
@@ -63,7 +63,7 @@ namespace TiaMcpServer.ModelContextProtocol
             return Execute("create screen folder", () => Service.CreateScreenFolder(hmiTargetName, folderName));
         }
 
-        [McpServerTool(Name = "DeleteProfessionalScreenFolder"), Description("Delete one existing empty root screen folder from a WinCC Runtime Professional HMI target. Non-empty folders are rejected and the project is not saved automatically.")]
+        [McpServerTool(Name = "DeleteProfessionalScreenFolder", ReadOnly = false, Destructive = true, OpenWorld = false), Description("Delete one existing empty root screen folder from a WinCC Runtime Professional HMI target. Non-empty folders are rejected and the project is not saved automatically.")]
         public static ProfessionalScreenFolderWriteResult DeleteProfessionalScreenFolder(
             [Description("Exact HMI target name, device name, or device item path returned by ListProfessionalHmiTargets")] string hmiTargetName,
             [Description("Exact existing empty root screen folder name")] string folderName)

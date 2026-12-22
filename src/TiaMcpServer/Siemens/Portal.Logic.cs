@@ -58,12 +58,15 @@ namespace TiaMcpServer.Siemens
                 File.WriteAllText(file, content, new UTF8Encoding(true));
                 RequireHardwareProject(expectedProjectPath);
                 if (Exists(plc.BlockGroup)) throw new InvalidOperationException("Block name now occupied.");
-                if (graphical) plc.BlockGroup.Blocks.Import(new FileInfo(file), ImportOptions.None);
-                else GeneratePlcBlocksFromScl(softwarePath, "MCP_" + blockName, file);
-                var result = plc.BlockGroup.Blocks.Find(blockName);
-                if (result == null || result.ProgrammingLanguage.ToString() != language)
-                    throw new InvalidOperationException("Readback failed. Inspect the block and source before retrying.");
-                return new { blockName, language, expression, result.Number, changed = true, saved = false };
+                return InTransaction<object>("Create boolean FC", () =>
+                {
+                    if (graphical) plc.BlockGroup.Blocks.Import(new FileInfo(file), ImportOptions.None);
+                    else GeneratePlcBlocksFromScl(softwarePath, "MCP_" + blockName, file);
+                    var result = plc.BlockGroup.Blocks.Find(blockName);
+                    if (result == null || result.ProgrammingLanguage.ToString() != language)
+                        throw new InvalidOperationException("Readback failed; nothing was created.");
+                    return new { blockName, language, expression, result.Number, changed = true, saved = false };
+                });
             }
             finally { if (File.Exists(file)) File.Delete(file); }
         }

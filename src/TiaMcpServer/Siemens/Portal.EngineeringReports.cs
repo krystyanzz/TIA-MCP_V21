@@ -39,21 +39,51 @@ namespace TiaMcpServer.Siemens
                         "Direção", "Canal", "Endereço", "Tag", "Descrição", "Início (byte)", "Tamanho (bits)", "Observação");
                     sheets.Add(sheet);
                     var group = sw.TagTableGroup;
-                    var tags = Tags(group.TagTables, group.Groups).ToLookup(t => (t.LogicalAddress ?? "").TrimStart('%'), StringComparer.OrdinalIgnoreCase);
+                    var tags = new List<(char Area, int Start, int Bits, global::Siemens.Engineering.SW.Tags.PlcTag Tag)>();
+                    foreach (var tag in Tags(group.TagTables, group.Groups))
+                        if (IoAddress.TryParse(tag.LogicalAddress, out var area, out var startBit, out var bits))
+                            tags.Add((area, startBit, bits, tag));
+                    var listed = new HashSet<global::Siemens.Engineering.SW.Tags.PlcTag>();
+                    var described = new HashSet<string>();
+
                     foreach (var r in Segments(cpu, station))
                     {
-                        bool mapped = KnownOutputByte(r.Order, r.Direction, r.Bits) && r.Start >= 0;
-                        for (int i = 0; i < (mapped ? 8 : 1); i++)
+                        var area = r.Direction == AddressIoType.Output ? 'Q' : 'I';
+                        int first = r.Start * 8, end = first + r.Bits;
+                        void Row(string channel, string address, IEnumerable<global::Siemens.Engineering.SW.Tags.PlcTag> bound, string note)
                         {
-                            var addr = mapped ? $"Q{r.Start}.{i}" : "";
-                            var bindings = mapped ? tags[addr].ToArray() : Array.Empty<global::Siemens.Engineering.SW.Tags.PlcTag>();
+                            var list = bound.ToList();
+                            listed.UnionWith(list);
                             sheet.Add(plc, r.Path[0], r.Path[0] == station ? "Local" : "Remota", r.Slot.ToString(), r.Path[1], r.Order,
-                                r.Direction == AddressIoType.Output ? "Saída" : "Entrada", mapped ? i.ToString() : "", mapped ? "%" + addr : "",
-                                string.Join(", ", bindings.Select(t => t.Name)),
-                                string.Join(" / ", bindings.SelectMany(t => t.Comment.Items.Select(x => x.Text)).Where(x => !string.IsNullOrEmpty(x))),
-                                r.Start.ToString(), r.Bits.ToString(), mapped ? "" : "Faixa registrada, sem inferência de canais");
+                                r.Direction == AddressIoType.Output ? "Saída" : "Entrada", channel, address,
+                                string.Join(", ", list.Select(t => t.Name)),
+                                string.Join(" / ", list.SelectMany(t => t.Comment.Items.Select(x => x.Text)).Where(x => !string.IsNullOrEmpty(x))),
+                                r.Start.ToString(), r.Bits.ToString(), note);
                         }
+
+                        var channels = r.Start >= 0 && described.Add(string.Join("\0", r.Path) + r.Direction)
+                            ? Channels(r.Owner, r.Direction, r.Bits) : new List<(int Number, int Offset, int Bits)>();
+                        var covered = 0;
+                        foreach (var (number, offset, width) in channels)
+                        {
+                            int from = first + offset, to = from + width;
+                            covered = offset + width;
+                            Row(number.ToString(), IoAddress.Format(area, from, width),
+                                tags.Where(t => t.Area == area && t.Start < to && from < t.Start + t.Bits).Select(t => t.Tag), "");
+                        }
+
+                        // Tags inside the range that no channel covers (value status, telegrams, unknown cards).
+                        var others = r.Start < 0 ? new List<(char Area, int Start, int Bits, global::Siemens.Engineering.SW.Tags.PlcTag Tag)>()
+                            : tags.Where(t => t.Area == area && t.Start >= first + covered && t.Start < end).OrderBy(t => t.Start).ToList();
+                        foreach (var t in others)
+                            Row("", IoAddress.Format(area, t.Start, t.Bits), new[] { t.Tag }, "Sem canal no cartão");
+                        if (channels.Count == 0 && others.Count == 0)
+                            Row("", "", Array.Empty<global::Siemens.Engineering.SW.Tags.PlcTag>(), "Faixa sem canais e sem tags");
                     }
+
+                    foreach (var t in tags.Where(t => !listed.Contains(t.Tag)))
+                        sheet.Add(plc, "", "", "", "", "", t.Area == 'Q' ? "Saída" : "Entrada", "", IoAddress.Format(t.Area, t.Start, t.Bits),
+                            t.Tag.Name, "", (t.Start / 8).ToString(), t.Bits.ToString(), "Tag sem faixa no hardware");
                 }
             }
             if (!sheets.Any()) throw new InvalidOperationException("No PLC address controllers found.");

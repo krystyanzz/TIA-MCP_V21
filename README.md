@@ -21,13 +21,33 @@ update the machine-local path and restart the session.
 
 ### Spreadsheet engineering for V21
 
-The Release server exposes 115 tools. Start a fresh MCP session after updating.
+The Release server exposes 129 tools. Start a fresh MCP session after updating.
+Every tool declares whether it is read-only or destructive, tool calls run one at
+a time, and `CloseProject` refuses unsaved changes unless `discardChanges` is true.
 See the [six spreadsheet tools and validation report](docs/ENGENHARIA_18.md)
 and [example workbook](output/engenharia18/Modelo_Engenharia.xlsx).
 Preview each section with the full expected project path. Review its plan and
 pass its planId as applyPlan only for the approved section. Inspect the results
 with ImportEngineeringSpreadsheet and inspectOnly=true before saving.
 No automatic save, download or Runtime activation is performed.
+
+Behaviour worth knowing:
+
+- Listings (`GetBlocks`, `GetTypes`, `GetDevices`, `GetBlocksWithHierarchy`) return a summary;
+  pass `includeDetails` for every TIA attribute. Block and type lists are paged (`offset`, `limit`).
+- Generators apply in one call. Pass `previewOnly=true` (or `apply=false`) to only preview.
+- HMI tags, animations, PLC tags and generators apply entirely or not at all. Shape batches keep
+  the shapes that succeeded and report the others.
+- `GeneratePlcBlocksFromScl` needs `overwrite=true` to replace existing objects, and lists blocks
+  left inconsistent by syntax errors.
+- Bulk loading: `CreateUnifiedTagsFromFile` (CSV) and `CreateUnifiedShapesFromFile` (JSON).
+- Also available: `FindReferences`, `ListSoftwareUnits`, `ListLibraryContent`,
+  `CreateFromLibrary`, `SaveToProjectLibrary`, `DeletePlcTagTable`.
+- PLC tags by CSV: `ExportPlcTagsToFile` and `ImportPlcTagsFromFile`
+  (`Table;Name;DataType;Address;Comment`, or the Portuguese names). Tags missing from the file are kept.
+- `ExportPlcSources` writes one file per block, type and tag table, ready for Git.
+- `ExportBillOfMaterials` (XLSX, optionally compared with an approved `OrderNumber;Quantity` list).
+- Watch tables: `CreateWatchTable` (monitor only), `ListWatchTables`, `DeleteWatchTable`.
 
 ### Engineering tools for V21
 
@@ -138,9 +158,8 @@ There are two separate generation paths:
   `IOField`, internal tags, and tag color dynamizations. The main tools are
   `CreateUnifiedShapes`, `DeleteUnifiedShapes`, `DeleteUnifiedScreenIfExists`,
   `CreateUnifiedTags`, and `CreateUnifiedDynamizations`.
-- `CreateUnifiedScreenFromPlan` is an older experimental orchestration path. Its
-  `SaveAs`, faceplate, grouping, compile, and integrity-report stages are not fully
-  validated and must not be presented as transactional or production-ready.
+- `CreateUnifiedScreenFromPlan` is no longer exposed as a tool: it could not create
+  screen items with the V21 API. `ValidateUnifiedScreenPlan` remains available.
 
 Read-only discovery remains available through `ListUnifiedHmiDevices`,
 `ListUnifiedScreens`, `InspectUnifiedReferenceScreen`, and
